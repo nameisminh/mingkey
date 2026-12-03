@@ -122,6 +122,18 @@ impl Word {
         Some(if new_style && second { g.start + 1 } else { g.start })
     }
 
+    /// "ưo" không đứng được một mình khi đã có chữ theo sau: "tưong" → "tương",
+    /// "ngừoi" → "người", "hưou" → "hươu". Người gõ chỉ cần `uw` một lần.
+    /// Khi "ưo" ở cuối từ thì để nguyên, vì người gõ có thể còn gõ `w` tiếp.
+    pub fn fix_uo(&mut self) {
+        let l = &mut self.letters;
+        for i in 0..l.len().saturating_sub(2) {
+            if l[i].base == 'u' && l[i].mark == Mark::Horn && l[i + 1].base == 'o' && l[i + 1].mark == Mark::None {
+                l[i + 1].mark = Mark::Horn;
+            }
+        }
+    }
+
     pub fn render(&self, new_style: bool) -> String {
         let pos = if self.tone == Tone::None {
             None

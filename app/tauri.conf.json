@@ -12,12 +12,12 @@
       {
         "label": "main",
         "title": "MingKey",
-        "width": 1040,
-        "height": 720,
-        "minWidth": 780,
-        "minHeight": 560,
+        "width": 460,
+        "height": 640,
+        "minWidth": 400,
+        "minHeight": 520,
         "visible": false,
-        "backgroundColor": "#000000"
+        "backgroundColor": "#1c1c1c"
       }
     ],
     "security": {
@@ -27,6 +27,20 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico"]
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico"],
+    "publisher": "Ming",
+    "copyright": "© 2026 Ming",
+    "category": "Utility",
+    "shortDescription": "Bộ gõ tiếng Việt, tự tắt khi chơi game",
+    "longDescription": "MingKey: bộ gõ tiếng Việt viết bằng Rust, có gõ tắt, phím chuyển tuỳ chỉnh và tự tắt khi chơi game.",
+    "homepage": "https://ming-dev.id.vn/",
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "languages": ["Vietnamese"],
+        "startMenuFolder": "MingKey"
+      }
+    }
   }
 }

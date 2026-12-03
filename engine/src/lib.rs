@@ -116,6 +116,7 @@ pub fn transform(raw: &[char], cfg: &Config) -> String {
     for &k in raw {
         telex::apply(&mut w, k, cfg);
     }
+    w.fix_uo();
     w.render(cfg.new_tone_style)
 }
 
@@ -160,6 +161,44 @@ mod tests {
         assert_eq!(t("xoawn"), "xoăn");
         assert_eq!(t("cuwus"), "cứu");
         assert_eq!(t("thuowng"), "thương");
+    }
+
+    #[test]
+    fn uw_then_o_becomes_uo_horn() {
+        assert_eq!(t("tuwong"), "tương");
+        assert_eq!(t("nguwoif"), "người");
+        assert_eq!(t("dduwocj"), "được");
+        assert_eq!(t("huwou"), "hươu");
+        assert_eq!(t("hwong"), "hương");
+        assert_eq!(t("tuwongf"), "tường");
+        // Gõ đủ "uwow" hay "uow" vẫn đúng như trước.
+        assert_eq!(t("nguwowif"), "người");
+        assert_eq!(t("thuowng"), "thương");
+        // "ưo" ở cuối từ: chờ người gõ quyết định.
+        assert_eq!(t("tuwo"), "tưo");
+        // Các vần ư khác không bị ảnh hưởng.
+        assert_eq!(t("huwu"), "hưu");
+        assert_eq!(t("muwa"), "mưa");
+        assert_eq!(t("luwux"), "lữu");
+    }
+
+    #[test]
+    fn engine_actions_for_uw_word() {
+        // Mô phỏng đúng những gì hook gửi đi khi gõ "tuwong".
+        let mut e = Engine::new(Config::default());
+        let mut screen = String::new();
+        for c in "tuwong".chars() {
+            match e.on_char(c) {
+                Action::Pass => screen.push(c),
+                Action::Replace { backspaces, text } => {
+                    for _ in 0..backspaces {
+                        screen.pop();
+                    }
+                    screen.push_str(&text);
+                }
+            }
+        }
+        assert_eq!(screen, "tương");
     }
 
     #[test]

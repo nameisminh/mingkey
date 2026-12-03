@@ -58,7 +58,6 @@ fn main() {
             commands::list_apps,
             commands::get_autostart,
             commands::set_autostart,
-            commands::convert_text,
             commands::open_config_folder,
             commands::config_path,
         ])

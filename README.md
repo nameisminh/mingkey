@@ -4,13 +4,13 @@ Bộ gõ tiếng Việt viết bằng Rust cho Windows, **tự tắt khi chơi g
 
 ## Tính năng
 
-- **Ứng dụng có giao diện** (Tauri) theo phong cách [ming-dev.id.vn](https://ming-dev.id.vn/): sáng/tối, 6 màu nhấn, tắt được hiệu ứng chuyển động; phím `T` đổi sáng/tối, `1`–`7` chuyển trang.
+- **Cửa sổ cài đặt nhỏ gọn** (Tauri), dùng font hệ thống và tự theo chế độ sáng/tối của Windows. Có 4 tab: Chung, Game, Gõ tắt, Khác.
 - **Icon khay hệ thống**: **V** xanh khi gõ tiếng Việt, **E** xám khi tiếng Anh hoặc đang tạm nghỉ trong game. Bấm trái để chuyển, bấm đúp để mở cửa sổ, bấm phải để mở menu.
 - **Cài đặt áp dụng ngay**, không cần khởi động lại.
-- **Phím chuyển**: bấm "Ghi phím mới" rồi nhấn tổ hợp, chọn từ phím có sẵn, hoặc tự gõ.
+- **Phím chuyển**: bấm "Đổi" rồi nhấn tổ hợp, hoặc chọn từ các phím có sẵn.
 - **Chơi game**: danh sách game, thêm nhanh "ứng dụng vừa dùng" hoặc chọn từ các ứng dụng đang mở, tự tắt khi toàn màn hình, giữ phím thì không thêm dấu.
 - **Gõ tắt**: gõ khoá rồi nhấn Space (`vn` → `Việt Nam`).
-- **Công cụ**: chuyển cả đoạn văn gõ Telex sang tiếng Việt, khởi động cùng Windows, đóng cửa sổ thì thu xuống khay, mở thư mục cấu hình, khôi phục mặc định.
+- **Khác**: khởi động cùng Windows, đóng cửa sổ thì thu xuống khay, mở file cấu hình, khôi phục mặc định.
 - Chỉ cho chạy một bản MingKey cùng lúc.
 
 ## Cấu trúc
@@ -75,7 +75,6 @@ cargo build -p mingkey --release
 
 - Bản release (`target\release\mingkey.exe`) không mở cửa sổ console. Muốn có bộ cài `.exe` thì cài `cargo install tauri-cli` rồi chạy `cargo tauri build` trong thư mục `app`.
 - Chạy với `--tray` thì chỉ hiện icon khay, không mở cửa sổ (khởi động cùng Windows dùng cách này).
-- Font của giao diện (Be Vietnam Pro, Bricolage Grotesque, JetBrains Mono) tải từ Google Fonts. Khi không có mạng thì dùng Segoe UI.
 - Xem trước giao diện bằng trình duyệt: mở `app/ui/index.html` qua một máy chủ tĩnh. Khi đó `app.js` tự dùng backend giả.
 
 ## Luật gõ (Telex)
@@ -95,7 +94,6 @@ cargo build -p mingkey --release
 - [ ] Hook chuột: click chuột thì kết thúc từ
 - [ ] Kiểu gõ VNI
 - [ ] Nhớ bật/tắt theo từng ứng dụng
-- [ ] Nhúng font vào app để không cần mạng
 - [ ] Về lâu dài: IME thật qua Text Services Framework (TSF), game tắt IME nên không cần mẹo
 
 ## Tham khảo

@@ -2,20 +2,26 @@
 //!
 //! Hook chạy trên một luồng riêng có vòng lặp message. Trạng thái nằm trong một
 //! `Mutex` dùng chung để giao diện đổi cấu hình, bật/tắt ngay lúc đang chạy.
-//! Hook chỉ `try_lock`: nếu khoá đang bận thì để phím đi qua, không bao giờ treo bàn phím.
+//!
+//! Nguyên tắc để không bao giờ lệch hay kẹt phím:
+//! - Hook **chờ** khoá thay vì bỏ qua phím. Không ai được giữ khoá lâu: việc chậm
+//!   (hỏi Windows về toàn màn hình, tên tiến trình) làm *ngoài* khoá.
+//! - Một cờ chống gọi lồng nhau (`IN_HOOK`) để không bao giờ tự khoá chính mình.
+//! - Tập phím đang giữ tự sửa: phím mà Windows báo đã nhả thì bỏ khỏi tập.
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::sync::mpsc::Sender;
 use std::sync::{Mutex, MutexGuard, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use mingkey_engine::{Action, Engine};
 use serde::Serialize;
-use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
-    KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_CAPITAL, VK_SPACE,
+    GetAsyncKeyState, GetKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
+    KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_CAPITAL, VK_SPACE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetForegroundWindow, GetMessageW, HC_ACTION, KBDLLHOOKSTRUCT,
@@ -31,8 +37,8 @@ use crate::hotkey::{self, Detector, Hit, Mods};
 /// để lúc nhả Alt không mở menu cửa sổ và lúc nhả Win không bật menu Start.
 const VK_NOOP: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
 
-/// Kiểm tra lại cửa sổ đang dùng / toàn màn hình định kỳ, kể cả khi không gõ phím.
-const POLL: Duration = Duration::from_millis(700);
+/// Chu kỳ kiểm tra cửa sổ đang dùng / toàn màn hình, kể cả khi không gõ phím.
+const POLL: Duration = Duration::from_millis(300);
 
 /// Trạng thái gửi cho giao diện và icon khay.
 #[derive(Serialize, Clone, Debug, PartialEq, Default)]
@@ -58,9 +64,10 @@ struct State {
     /// Phím đang được giữ, để nhận ra auto-repeat và phím bổ trợ.
     held: HashSet<u32>,
     last_hwnd: isize,
-    last_check: Instant,
     app: String,
     last_app: String,
+    /// Kết quả kiểm tra toàn màn hình gần nhất (do luồng theo dõi cập nhật).
+    fullscreen: bool,
     reason: &'static str,
     published: Status,
 }
@@ -68,6 +75,11 @@ struct State {
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 static EVENTS: OnceLock<Sender<Status>> = OnceLock::new();
 static SELF_EXE: OnceLock<String> = OnceLock::new();
+
+thread_local! {
+    /// Đang ở trong hook trên luồng này: lần gọi lồng nhau thì để phím đi qua.
+    static IN_HOOK: Cell<bool> = const { Cell::new(false) };
+}
 
 fn lock() -> MutexGuard<'static, Option<State>> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
@@ -89,9 +101,9 @@ pub fn start(cfg: AppConfig, events: Sender<Status>) {
         cfg,
         held: HashSet::new(),
         last_hwnd: 0,
-        last_check: Instant::now() - POLL,
         app: String::new(),
         last_app: String::new(),
+        fullscreen: false,
         reason: "",
         published: Status::default(),
     });
@@ -115,8 +127,13 @@ pub fn start(cfg: AppConfig, events: Sender<Status>) {
     std::thread::Builder::new()
         .name("mingkey-poll".into())
         .spawn(|| loop {
+            // Hỏi Windows ngoài khoá (có thể mất vài mili giây), rồi chỉ khoá để ghi kết quả.
+            let hwnd = unsafe { GetForegroundWindow() };
+            let exe = foreground::process_name(hwnd).unwrap_or_default();
+            let fullscreen = foreground::fullscreen_app_running();
             if let Some(st) = lock().as_mut() {
-                st.refresh_foreground(true);
+                st.fullscreen = fullscreen;
+                st.set_foreground(hwnd, exe);
             }
             std::thread::sleep(POLL);
         })
@@ -129,7 +146,8 @@ pub fn apply_config(cfg: AppConfig) {
         st.engine = Engine::new(cfg.engine_config());
         st.toggle = Detector::new(cfg.hotkey());
         st.cfg = cfg;
-        st.refresh_foreground(true);
+        st.update_reason();
+        st.publish();
     }
 }
 
@@ -154,13 +172,12 @@ pub fn status() -> Status {
 }
 
 unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if code == HC_ACTION as i32 {
+    if code == HC_ACTION as i32 && !IN_HOOK.get() {
+        IN_HOOK.set(true);
         // SAFETY: với WH_KEYBOARD_LL, lparam luôn trỏ tới một KBDLLHOOKSTRUCT hợp lệ.
         let kb = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
-        let swallow = match STATE.try_lock() {
-            Ok(mut g) => g.as_mut().is_some_and(|st| st.handle(kb, wparam.0 as u32)),
-            Err(_) => false,
-        };
+        let swallow = lock().as_mut().is_some_and(|st| st.handle(kb, wparam.0 as u32));
+        IN_HOOK.set(false);
         if swallow {
             return LRESULT(1);
         }
@@ -170,6 +187,11 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
 
 fn caps_lock_on() -> bool {
     (unsafe { GetKeyState(VK_CAPITAL.0 as i32) }) & 1 != 0
+}
+
+/// Windows (trạng thái bất đồng bộ) có đang coi phím này là đang nhấn không.
+fn async_down(vk: u32) -> bool {
+    (unsafe { GetAsyncKeyState(vk as i32) }) < 0
 }
 
 impl State {
@@ -195,6 +217,37 @@ impl State {
         }
     }
 
+    /// Ghi nhận cửa sổ đang dùng. Đổi cửa sổ thì bắt đầu từ mới.
+    fn set_foreground(&mut self, hwnd: HWND, exe: String) {
+        if hwnd.0 as isize != self.last_hwnd {
+            self.last_hwnd = hwnd.0 as isize;
+            self.engine.reset();
+        }
+        let is_self = SELF_EXE.get().is_some_and(|s| s.eq_ignore_ascii_case(&exe));
+        if !exe.is_empty() && !is_self && !exe.eq_ignore_ascii_case("explorer.exe") {
+            self.last_app = exe.clone();
+        }
+        self.app = exe;
+        self.update_reason();
+        self.publish();
+    }
+
+    fn update_reason(&mut self) {
+        let is_self = SELF_EXE.get().is_some_and(|s| s.eq_ignore_ascii_case(&self.app));
+        self.reason = if self.cfg.is_game(&self.app) {
+            "game"
+        } else if self.cfg.auto_off_fullscreen && !is_self && self.fullscreen {
+            "fullscreen"
+        } else {
+            ""
+        };
+    }
+
+    /// Bỏ khỏi `held` những phím Windows báo đã nhả (khi lỡ mất sự kiện nhả phím).
+    fn heal_held(&mut self, current: u32) {
+        self.held.retain(|&k| k == current || async_down(k));
+    }
+
     /// Trả về `true` nếu phím gốc phải bị chặn.
     fn handle(&mut self, kb: &KBDLLHOOKSTRUCT, msg: u32) -> bool {
         // Phím do chính chúng ta (hoặc chương trình khác) gửi bằng SendInput.
@@ -204,13 +257,12 @@ impl State {
         let vk = kb.vkCode;
         let down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
         let repeat = if down {
+            self.heal_held(vk);
             !self.held.insert(vk)
         } else {
             self.held.remove(&vk);
             false
         };
-        // Tự theo dõi phím bổ trợ từ chính các sự kiện hook (GetKeyState trong hook
-        // cấp thấp có thể chậm một nhịp).
         let mods = Mods::from_held(|k| self.held.contains(&k));
 
         // Phím chuyển Anh/Việt (toggle_key trong config).
@@ -239,7 +291,12 @@ impl State {
             return false;
         }
 
-        self.refresh_foreground(false);
+        // Đổi cửa sổ giữa hai lần kiểm tra định kỳ: cập nhật ngay (nhanh, không hỏi toàn màn hình).
+        let hwnd = unsafe { GetForegroundWindow() };
+        if hwnd.0 as isize != self.last_hwnd {
+            let exe = foreground::process_name(hwnd).unwrap_or_default();
+            self.set_foreground(hwnd, exe);
+        }
         if !self.vietnamese || !self.reason.is_empty() {
             self.engine.reset();
             return false;
@@ -286,35 +343,6 @@ impl State {
     fn flip(&mut self) {
         self.vietnamese = !self.vietnamese;
         self.engine.reset();
-        self.publish();
-    }
-
-    /// Xem lại cửa sổ đang dùng: có phải game, có đang toàn màn hình không.
-    /// `force = false` chỉ kiểm tra khi đổi cửa sổ hoặc đã quá `POLL`.
-    fn refresh_foreground(&mut self, force: bool) {
-        let hwnd = unsafe { GetForegroundWindow() };
-        let changed = hwnd.0 as isize != self.last_hwnd;
-        if !(force || changed || self.last_check.elapsed() >= POLL) {
-            return;
-        }
-        if changed {
-            self.engine.reset();
-            self.last_hwnd = hwnd.0 as isize;
-        }
-        self.last_check = Instant::now();
-        let exe = foreground::process_name(hwnd).unwrap_or_default();
-        let is_self = SELF_EXE.get().is_some_and(|s| s.eq_ignore_ascii_case(&exe));
-        if !exe.is_empty() && !is_self && !exe.eq_ignore_ascii_case("explorer.exe") {
-            self.last_app = exe.clone();
-        }
-        self.reason = if self.cfg.is_game(&exe) {
-            "game"
-        } else if self.cfg.auto_off_fullscreen && !is_self && foreground::fullscreen_app_running() {
-            "fullscreen"
-        } else {
-            ""
-        };
-        self.app = exe;
         self.publish();
     }
 }
