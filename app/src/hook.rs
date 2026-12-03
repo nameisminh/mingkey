@@ -37,7 +37,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_MBUTTONDOWN, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_XBUTTONDOWN,
 };
 
-use crate::config::{AppConfig, AppModes};
+use crate::config::{AppConfig, AppModes, Autocomplete, web_spreadsheet};
 use crate::foreground;
 use crate::hotkey::{self, Detector, Hit, Mods};
 
@@ -390,9 +390,27 @@ impl State {
         }
     }
 
-    /// Ứng dụng đang dùng có ô gợi ý tự động cần sửa lỗi xoá chữ.
+    /// Chỗ đang gõ có ô gợi ý tự động cần sửa lỗi xoá chữ (gõ ký tự đệm trước khi xoá).
+    /// Trình duyệt: chỉ ở thanh địa chỉ và trang bảng tính. Trang web bình thường (typing test,
+    /// ô chat) coi ký tự đệm là dấu cách, nên ở đó không dùng.
     fn fix_autocomplete(&self) -> bool {
-        self.cfg.fix_autocomplete && self.cfg.has_autocomplete(&self.app)
+        if !self.cfg.fix_autocomplete {
+            return false;
+        }
+        match self.cfg.autocomplete(&self.app) {
+            Autocomplete::No => false,
+            Autocomplete::Always => true,
+            Autocomplete::Browser => {
+                let hwnd = unsafe { GetForegroundWindow() };
+                !foreground::focus_in_web_content(hwnd) || web_spreadsheet(&foreground::window_title(hwnd))
+            }
+        }
+    }
+
+    /// Thực hiện việc engine yêu cầu. Chỉ hỏi Windows về ô gợi ý khi thật sự phải xoá chữ.
+    fn apply(&self, action: Action, resend: Option<&KBDLLHOOKSTRUCT>) -> bool {
+        let fix = matches!(&action, Action::Replace { backspaces, .. } if *backspaces > 0) && self.fix_autocomplete();
+        apply(action, resend, fix)
     }
 
     /// Phím chuyển: trong game thì bật/tắt cho khung chat, ngoài game thì đổi Anh/Việt.
@@ -466,8 +484,8 @@ impl State {
             let any_mod = mods.ctrl || mods.alt || mods.shift || mods.win;
             if self.pending_restore && !any_mod {
                 self.pending_restore = false;
-                let fix = self.fix_autocomplete();
-                apply(self.engine.restore_word(), None, fix);
+                let action = self.engine.restore_word();
+                self.apply(action, None);
             }
             return false;
         }
@@ -529,8 +547,8 @@ impl State {
             return false;
         }
         if vk == VK_BACK.0 as u32 {
-            let fix = self.fix_autocomplete();
-            return apply(self.engine.on_backspace(), None, fix);
+            let action = self.engine.on_backspace();
+            return self.apply(action, None);
         }
         let c = match vk {
             0x41..=0x5A => {
@@ -549,8 +567,8 @@ impl State {
                     (0xBF, true) => Some('?'),
                     _ => None,
                 };
-                let fix = self.fix_autocomplete();
-                return apply(self.engine.on_word_break(punct), Some(kb), fix);
+                let action = self.engine.on_word_break(punct);
+                return self.apply(action, Some(kb));
             }
             // Xuống dòng: chữ đầu dòng có thể được viết hoa.
             v if v == VK_RETURN.0 as u32 => {
@@ -563,8 +581,8 @@ impl State {
                 return false;
             }
         };
-        let fix = self.fix_autocomplete();
-        apply(self.engine.on_char(c), None, fix)
+        let action = self.engine.on_char(c);
+        self.apply(action, None)
     }
 
     /// Đang tắt tiếng Việt: chữ đi thẳng; chỉ theo dõi từ đang gõ nếu bật gõ tắt khi tắt tiếng Việt.
@@ -588,11 +606,12 @@ impl State {
             0x41..=0x5A => {
                 let c = char::from(vk as u8);
                 let c = if mods.shift ^ caps_lock_on() { c } else { c.to_ascii_lowercase() };
-                apply(self.engine.on_plain_char(c), None, false)
+                let action = self.engine.on_plain_char(c);
+                self.apply(action, None)
             }
             v if v == VK_SPACE.0 as u32 => {
-                let fix = self.fix_autocomplete();
-                apply(self.engine.on_plain_char(' '), None, fix)
+                let action = self.engine.on_plain_char(' ');
+                self.apply(action, None)
             }
             _ => {
                 self.engine.reset();

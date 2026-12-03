@@ -213,7 +213,7 @@ impl AppModes {
     }
 }
 
-/// Ứng dụng có ô gợi ý tự động điền sẵn và bôi đen phần gợi ý (viết thường).
+/// Ứng dụng có ô gợi ý tự động điền sẵn và bôi đen phần gợi ý (viết thường): luôn cần sửa.
 pub const AUTOCOMPLETE_APPS: &[&str] = &[
     // Bảng tính
     "excel.exe",
@@ -223,10 +223,15 @@ pub const AUTOCOMPLETE_APPS: &[&str] = &[
     // Thư
     "outlook.exe",
     "olk.exe", // Outlook mới
-    // Trình duyệt: thanh địa chỉ, Google Sheets / Docs, Office trên web
+];
+
+/// Trình duyệt nhân Chromium: chỉ sửa ở thanh địa chỉ và trang bảng tính (Google Sheets...).
+/// Trên trang web bình thường (typing test, ô chat...) thì không, vì ký tự đệm U+202F
+/// bị trang web coi là dấu cách. Firefox không có ở đây: không phân biệt được thanh địa chỉ
+/// với nội dung trang.
+pub const CHROMIUM_BROWSERS: &[&str] = &[
     "chrome.exe",
     "msedge.exe",
-    "firefox.exe",
     "brave.exe",
     "opera.exe",
     "vivaldi.exe",
@@ -234,10 +239,32 @@ pub const AUTOCOMPLETE_APPS: &[&str] = &[
     "arc.exe",
 ];
 
+/// Có cần sửa lỗi ô gợi ý ở ứng dụng này không.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Autocomplete {
+    No,
+    /// Luôn luôn (Excel, Outlook...).
+    Always,
+    /// Trình duyệt: tuỳ đang gõ ở thanh địa chỉ hay trong trang.
+    Browser,
+}
+
 impl AppConfig {
-    pub fn has_autocomplete(&self, exe: &str) -> bool {
-        AUTOCOMPLETE_APPS.contains(&exe.to_ascii_lowercase().as_str())
+    pub fn autocomplete(&self, exe: &str) -> Autocomplete {
+        let lower = exe.to_ascii_lowercase();
+        if AUTOCOMPLETE_APPS.contains(&lower.as_str()) {
+            Autocomplete::Always
+        } else if CHROMIUM_BROWSERS.contains(&lower.as_str()) {
+            Autocomplete::Browser
+        } else {
+            Autocomplete::No
+        }
     }
+}
+
+/// Trang web đang mở là bảng tính có ô gợi ý tự động (theo tiêu đề cửa sổ trình duyệt).
+pub fn web_spreadsheet(title: &str) -> bool {
+    ["Google Sheets", "Google Trang tính", "Microsoft Excel", "Excel Online"].iter().any(|t| title.contains(t))
 }
 
 /// Tên tiến trình *của chính cửa sổ game* (không phải launcher), viết thường.
@@ -285,10 +312,16 @@ mod tests {
     #[test]
     fn detects_autocomplete_apps() {
         let cfg = AppConfig::default();
-        assert!(cfg.has_autocomplete("EXCEL.EXE"));
-        assert!(cfg.has_autocomplete("chrome.exe"));
-        assert!(!cfg.has_autocomplete("WINWORD.EXE"));
-        assert!(!cfg.has_autocomplete("notepad.exe"));
+        assert_eq!(cfg.autocomplete("EXCEL.EXE"), Autocomplete::Always);
+        assert_eq!(cfg.autocomplete("chrome.exe"), Autocomplete::Browser);
+        assert_eq!(cfg.autocomplete("msedge.exe"), Autocomplete::Browser);
+        // Firefox: không phân biệt được thanh địa chỉ với trang web, nên không sửa.
+        assert_eq!(cfg.autocomplete("firefox.exe"), Autocomplete::No);
+        assert_eq!(cfg.autocomplete("WINWORD.EXE"), Autocomplete::No);
+        assert_eq!(cfg.autocomplete("notepad.exe"), Autocomplete::No);
+        assert!(web_spreadsheet("Bảng tính không có tiêu đề - Google Trang tính - Google Chrome"));
+        assert!(web_spreadsheet("Budget - Google Sheets - Microsoft Edge"));
+        assert!(!web_spreadsheet("Monkeytype - Google Chrome"));
     }
 
     #[test]

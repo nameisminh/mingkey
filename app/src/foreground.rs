@@ -23,6 +23,28 @@ pub fn non_english_layout(hwnd: HWND) -> bool {
     lang != 0 && lang & 0x3FF != LANG_ENGLISH
 }
 
+/// Trong trình duyệt Chromium, bàn phím đang ở trong nội dung trang web (không phải thanh địa chỉ).
+/// Nội dung trang nằm trong cửa sổ con `Chrome_RenderWidgetHostHWND`; thanh địa chỉ thì không.
+pub fn focus_in_web_content(hwnd: HWND) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GUITHREADINFO, GetClassNameW, GetGUIThreadInfo};
+    let tid = unsafe { GetWindowThreadProcessId(hwnd, None) };
+    let mut info = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+    if tid == 0 || unsafe { GetGUIThreadInfo(tid, &mut info) }.is_err() || info.hwndFocus.0.is_null() {
+        return false;
+    }
+    let mut buf = [0u16; 64];
+    let n = unsafe { GetClassNameW(info.hwndFocus, &mut buf) } as usize;
+    String::from_utf16_lossy(&buf[..n]) == "Chrome_RenderWidgetHostHWND"
+}
+
+/// Tiêu đề cửa sổ (trình duyệt: tên tab đang mở).
+pub fn window_title(hwnd: HWND) -> String {
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowTextW;
+    let mut buf = [0u16; 512];
+    let n = unsafe { GetWindowTextW(hwnd, &mut buf) } as usize;
+    String::from_utf16_lossy(&buf[..n])
+}
+
 /// Tên file exe của cửa sổ, ví dụ "notepad.exe".
 pub fn process_name(hwnd: HWND) -> Option<String> {
     let mut pid = 0u32;
