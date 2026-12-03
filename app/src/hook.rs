@@ -8,28 +8,36 @@
 //!   (hỏi Windows về toàn màn hình, tên tiến trình) làm *ngoài* khoá.
 //! - Một cờ chống gọi lồng nhau (`IN_HOOK`) để không bao giờ tự khoá chính mình.
 //! - Tập phím đang giữ tự sửa: phím mà Windows báo đã nhả thì bỏ khỏi tập.
+//!
+//! Trong game: tiếng Việt tắt khi đang chơi, chỉ bật trong khung chat (Enter / phím chuyển).
+//! Nếu bật `unhook_in_game`, hook được **gỡ hẳn** khi ở trong game: game và
+//! anti-cheat (Vanguard, EAC...) không thấy hook nào, không có phím nào bị chặn hay gửi giả.
+//! Rời game thì luồng theo dõi cửa sổ gắn hook lại.
 
 use std::cell::Cell;
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Mutex, MutexGuard, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use mingkey_engine::{Action, Engine};
 use serde::Serialize;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
-    KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_CAPITAL, VK_SPACE,
+    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_CAPITAL, VK_ESCAPE, VK_RETURN, VK_SPACE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, GetForegroundWindow, GetMessageW, HC_ACTION, KBDLLHOOKSTRUCT,
-    LLKHF_INJECTED, MSG, SetWindowsHookExW, TranslateMessage, WH_KEYBOARD_LL, WM_KEYDOWN,
-    WM_SYSKEYDOWN,
+    CallNextHookEx, DispatchMessageW, GetForegroundWindow, GetMessageW, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT,
+    LLKHF_EXTENDED, LLKHF_INJECTED, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetWindowsHookExW,
+    TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_MBUTTONDOWN, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_XBUTTONDOWN,
 };
 
-use crate::config::AppConfig;
+use crate::config::{AppConfig, AppModes};
 use crate::foreground;
 use crate::hotkey::{self, Detector, Hit, Mods};
 
@@ -69,16 +77,97 @@ struct State {
     /// Kết quả kiểm tra toàn màn hình gần nhất (do luồng theo dõi cập nhật).
     fullscreen: bool,
     reason: &'static str,
+    /// Trong game: đang mở khung chat, gõ tiếng Việt.
+    game_chat: bool,
+    last_chat_key: Instant,
+    /// Phím phục hồi từ (nếu có đặt).
+    restore: Option<Detector>,
+    /// Đã bấm phím phục hồi, chờ nhả hết Ctrl/Alt/Shift/Win rồi mới gửi
+    /// (gửi Backspace khi Ctrl còn giữ sẽ thành Ctrl+Backspace, xoá cả từ).
+    pending_restore: bool,
+    /// Bàn phím của cửa sổ đang dùng không phải tiếng Anh (do luồng theo dõi cập nhật).
+    layout_other: bool,
+    /// Chế độ Anh/Việt đã dùng ở từng ứng dụng.
+    modes: AppModes,
     published: Status,
 }
+
+fn restore_detector(cfg: &AppConfig) -> Option<Detector> {
+    cfg.restore_hotkey().and_then(Result::ok).map(Detector::new)
+}
+
+/// Bật chat trong game mà không gõ gì quá lâu thì tự tắt.
+const CHAT_IDLE: Duration = Duration::from_secs(15);
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 static EVENTS: OnceLock<Sender<Status>> = OnceLock::new();
 static SELF_EXE: OnceLock<String> = OnceLock::new();
 
+/// Có muốn gắn hook không (false khi đang ở trong game / toàn màn hình).
+static WANT_HOOK: AtomicBool = AtomicBool::new(true);
+/// Id luồng hook, để đánh thức nó gắn / gỡ hook.
+static HOOK_THREAD: AtomicU32 = AtomicU32::new(0);
+/// Message đánh thức luồng hook: đọc `WANT_HOOK` rồi gắn hoặc gỡ.
+const WM_SYNC_HOOK: u32 = WM_APP + 1;
+
 thread_local! {
     /// Đang ở trong hook trên luồng này: lần gọi lồng nhau thì để phím đi qua.
     static IN_HOOK: Cell<bool> = const { Cell::new(false) };
+    /// Hook đang gắn (chỉ dùng trên luồng hook).
+    static HOOK: Cell<Option<HHOOK>> = const { Cell::new(None) };
+    /// Hook chuột đang gắn (chỉ dùng trên luồng hook).
+    static MOUSE_HOOK: Cell<Option<HHOOK>> = const { Cell::new(None) };
+}
+
+/// Vừa bấm chuột: con trỏ soạn thảo có thể đã chuyển chỗ, từ đang gõ không còn đúng.
+/// Hook chuột chỉ bật cờ này (không khoá gì, không chặn gì); hook phím đọc và bắt đầu từ mới.
+static CLICKED: AtomicBool = AtomicBool::new(false);
+
+/// Gắn hoặc gỡ hook cho khớp với `WANT_HOOK`. Chỉ gọi trên luồng hook.
+fn sync_hook() {
+    let want = WANT_HOOK.load(Ordering::SeqCst);
+    match (want, HOOK.get()) {
+        (true, None) => unsafe {
+            let Ok(module) = GetModuleHandleW(None) else { return };
+            match SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook_proc), Some(module.into()), 0) {
+                Ok(h) => HOOK.set(Some(h)),
+                Err(e) => eprintln!("Không cài được hook bàn phím: {e}"),
+            }
+            match SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), Some(module.into()), 0) {
+                Ok(h) => MOUSE_HOOK.set(Some(h)),
+                Err(e) => eprintln!("Không cài được hook chuột: {e}"),
+            }
+        },
+        (false, Some(h)) => {
+            let _ = unsafe { UnhookWindowsHookEx(h) };
+            HOOK.set(None);
+            if let Some(m) = MOUSE_HOOK.take() {
+                let _ = unsafe { UnhookWindowsHookEx(m) };
+            }
+        }
+        _ => {}
+    }
+}
+
+unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code == HC_ACTION as i32
+        && matches!(wparam.0 as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN)
+    {
+        CLICKED.store(true, Ordering::Relaxed);
+    }
+    unsafe { CallNextHookEx(None, code, wparam, lparam) }
+}
+
+/// Đặt trạng thái hook mong muốn. Trả về `true` nếu có thay đổi.
+fn want_hook(want: bool) -> bool {
+    if WANT_HOOK.swap(want, Ordering::SeqCst) == want {
+        return false;
+    }
+    let tid = HOOK_THREAD.load(Ordering::SeqCst);
+    if tid != 0 {
+        let _ = unsafe { PostThreadMessageW(tid, WM_SYNC_HOOK, WPARAM(0), LPARAM(0)) };
+    }
+    true
 }
 
 fn lock() -> MutexGuard<'static, Option<State>> {
@@ -98,6 +187,7 @@ pub fn start(cfg: AppConfig, events: Sender<Status>) {
         engine: Engine::new(cfg.engine_config()),
         vietnamese: cfg.vietnamese,
         toggle: Detector::new(cfg.hotkey()),
+        restore: restore_detector(&cfg),
         cfg,
         held: HashSet::new(),
         last_hwnd: 0,
@@ -105,19 +195,27 @@ pub fn start(cfg: AppConfig, events: Sender<Status>) {
         last_app: String::new(),
         fullscreen: false,
         reason: "",
+        game_chat: false,
+        last_chat_key: Instant::now(),
+        pending_restore: false,
+        layout_other: false,
+        modes: AppModes::load(),
         published: Status::default(),
     });
 
     std::thread::Builder::new()
         .name("mingkey-hook".into())
         .spawn(|| unsafe {
-            let Ok(module) = GetModuleHandleW(None) else { return };
-            if let Err(e) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook_proc), Some(module.into()), 0) {
-                eprintln!("Không cài được hook bàn phím: {e}");
-                return;
-            }
             let mut msg = MSG::default();
+            // Tạo hàng đợi message trước khi cho luồng khác gửi tới, để không lỡ lời gọi nào.
+            let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
+            HOOK_THREAD.store(GetCurrentThreadId(), Ordering::SeqCst);
+            sync_hook();
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                if msg.hwnd.0.is_null() && msg.message == WM_SYNC_HOOK {
+                    sync_hook();
+                    continue;
+                }
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
@@ -130,9 +228,11 @@ pub fn start(cfg: AppConfig, events: Sender<Status>) {
             // Hỏi Windows ngoài khoá (có thể mất vài mili giây), rồi chỉ khoá để ghi kết quả.
             let hwnd = unsafe { GetForegroundWindow() };
             let exe = foreground::process_name(hwnd).unwrap_or_default();
-            let fullscreen = foreground::fullscreen_app_running();
+            let fullscreen = foreground::fullscreen_app_running() || foreground::borderless_fullscreen(hwnd);
+            let layout_other = foreground::non_english_layout(hwnd);
             if let Some(st) = lock().as_mut() {
                 st.fullscreen = fullscreen;
+                st.layout_other = layout_other;
                 st.set_foreground(hwnd, exe);
             }
             std::thread::sleep(POLL);
@@ -145,6 +245,7 @@ pub fn apply_config(cfg: AppConfig) {
     if let Some(st) = lock().as_mut() {
         st.engine = Engine::new(cfg.engine_config());
         st.toggle = Detector::new(cfg.hotkey());
+        st.restore = restore_detector(&cfg);
         st.cfg = cfg;
         st.update_reason();
         st.publish();
@@ -195,10 +296,19 @@ fn async_down(vk: u32) -> bool {
 }
 
 impl State {
+    /// Đang thực sự gõ tiếng Việt (bật, và không bị tạm tắt; trong game thì đang mở chat).
+    fn typing_vietnamese(&self) -> bool {
+        match self.reason {
+            "" => self.vietnamese,
+            "layout" => false,
+            _ => self.game_chat,
+        }
+    }
+
     fn status(&self) -> Status {
         Status {
             vietnamese: self.vietnamese,
-            active: self.vietnamese && self.reason.is_empty(),
+            active: self.typing_vietnamese(),
             reason: self.reason.into(),
             app: self.app.clone(),
             last_app: self.last_app.clone(),
@@ -227,6 +337,16 @@ impl State {
         if !exe.is_empty() && !is_self && !exe.eq_ignore_ascii_case("explorer.exe") {
             self.last_app = exe.clone();
         }
+        // Sang ứng dụng khác: về chế độ Anh/Việt đã dùng ở ứng dụng đó.
+        if self.cfg.remember_per_app
+            && !is_self
+            && !exe.eq_ignore_ascii_case(&self.app)
+            && let Some(vi) = self.modes.get(&exe)
+            && vi != self.vietnamese
+        {
+            self.vietnamese = vi;
+            self.engine.reset();
+        }
         self.app = exe;
         self.update_reason();
         self.publish();
@@ -234,13 +354,54 @@ impl State {
 
     fn update_reason(&mut self) {
         let is_self = SELF_EXE.get().is_some_and(|s| s.eq_ignore_ascii_case(&self.app));
-        self.reason = if self.cfg.is_game(&self.app) {
+        let reason = if self.cfg.is_game(&self.app) {
             "game"
         } else if self.cfg.auto_off_fullscreen && !is_self && self.fullscreen {
             "fullscreen"
+        } else if self.cfg.off_non_us_layout && self.layout_other {
+            "layout"
         } else {
             ""
         };
+        if reason != self.reason {
+            self.reason = reason;
+            self.game_chat = false;
+            self.engine.reset();
+        }
+        // Tuỳ chọn: trong game gỡ hook hẳn. Rời game: gắn lại, quên các phím đã giữ trước đó.
+        if want_hook(!self.in_game() || !self.cfg.unhook_in_game) {
+            self.engine.reset();
+            self.held.clear();
+        }
+    }
+
+    /// Đang trong game hoặc ứng dụng toàn màn hình (chỉ gõ tiếng Việt trong khung chat).
+    fn in_game(&self) -> bool {
+        matches!(self.reason, "game" | "fullscreen")
+    }
+
+    /// Bật/tắt gõ tiếng Việt trong khung chat của game.
+    fn set_chat(&mut self, on: bool) {
+        if self.game_chat != on {
+            self.game_chat = on;
+            self.engine.reset();
+            self.last_chat_key = Instant::now();
+            self.publish();
+        }
+    }
+
+    /// Ứng dụng đang dùng có ô gợi ý tự động cần sửa lỗi xoá chữ.
+    fn fix_autocomplete(&self) -> bool {
+        self.cfg.fix_autocomplete && self.cfg.has_autocomplete(&self.app)
+    }
+
+    /// Phím chuyển: trong game thì bật/tắt cho khung chat, ngoài game thì đổi Anh/Việt.
+    fn hotkey_toggle(&mut self) {
+        if !self.in_game() {
+            self.flip();
+        } else {
+            self.set_chat(!self.game_chat);
+        }
     }
 
     /// Bỏ khỏi `held` những phím Windows báo đã nhả (khi lỡ mất sự kiện nhả phím).
@@ -269,7 +430,7 @@ impl State {
         let was_armed = self.toggle.armed();
         match self.toggle.on_event(vk, down, repeat, mods) {
             Hit::ToggleSwallow => {
-                self.flip();
+                self.hotkey_toggle();
                 if mods.alt || mods.win {
                     send_noop();
                 }
@@ -277,7 +438,7 @@ impl State {
             }
             Hit::Swallow => return true,
             Hit::Toggle => {
-                self.flip();
+                self.hotkey_toggle();
                 return false;
             }
             Hit::None => {
@@ -287,19 +448,72 @@ impl State {
                 }
             }
         }
+        // Phím phục hồi từ: ghi nhận, đợi nhả hết phím bổ trợ rồi mới gửi.
+        if let Some(det) = self.restore.as_mut() {
+            let hit = det.on_event(vk, down, repeat, mods);
+            let can = self.typing_vietnamese() && !self.engine.current().is_empty();
+            match hit {
+                Hit::ToggleSwallow if can => {
+                    self.pending_restore = true;
+                    return true;
+                }
+                Hit::Swallow if self.pending_restore => return true,
+                Hit::Toggle if can => self.pending_restore = true,
+                _ => {}
+            }
+        }
         if !down {
+            let any_mod = mods.ctrl || mods.alt || mods.shift || mods.win;
+            if self.pending_restore && !any_mod {
+                self.pending_restore = false;
+                let fix = self.fix_autocomplete();
+                apply(self.engine.restore_word(), None, fix);
+            }
             return false;
+        }
+        if !hotkey::is_modifier(vk) {
+            self.pending_restore = false;
+        }
+        if CLICKED.swap(false, Ordering::Relaxed) {
+            self.engine.reset();
         }
 
         // Đổi cửa sổ giữa hai lần kiểm tra định kỳ: cập nhật ngay (nhanh, không hỏi toàn màn hình).
         let hwnd = unsafe { GetForegroundWindow() };
         if hwnd.0 as isize != self.last_hwnd {
             let exe = foreground::process_name(hwnd).unwrap_or_default();
+            self.layout_other = foreground::non_english_layout(hwnd);
             self.set_foreground(hwnd, exe);
         }
-        if !self.vietnamese || !self.reason.is_empty() {
+        if self.reason == "layout" {
+            // Đang dùng bàn phím / bộ gõ của ngôn ngữ khác: không đụng vào.
             self.engine.reset();
             return false;
+        }
+        if self.in_game() {
+            // Trong game: chỉ gõ tiếng Việt khi đang mở khung chat.
+            let plain = !(mods.ctrl || mods.alt || mods.win);
+            let was_chat = self.game_chat;
+            if was_chat && self.last_chat_key.elapsed() > CHAT_IDLE {
+                self.set_chat(false); // quên tắt: tự tắt để không nuốt phím kỹ năng
+            }
+            if vk == VK_RETURN.0 as u32 && plain {
+                // Enter mở chat → bật; Enter gửi → tắt (kể cả khi vừa tự tắt vì để lâu).
+                let on = !was_chat && self.cfg.game_chat_enter && self.vietnamese;
+                self.set_chat(on);
+                return false;
+            }
+            if vk == VK_ESCAPE.0 as u32 {
+                self.set_chat(false);
+                return false;
+            }
+            if !self.game_chat {
+                self.engine.reset();
+                return false;
+            }
+            self.last_chat_key = Instant::now();
+        } else if !self.vietnamese {
+            return self.handle_english(vk, mods);
         }
         if hotkey::is_modifier(vk) || vk == VK_CAPITAL.0 as u32 {
             return false;
@@ -315,8 +529,8 @@ impl State {
             return false;
         }
         if vk == VK_BACK.0 as u32 {
-            self.engine.on_backspace();
-            return false;
+            let fix = self.fix_autocomplete();
+            return apply(self.engine.on_backspace(), None, fix);
         }
         let c = match vk {
             0x41..=0x5A => {
@@ -325,17 +539,64 @@ impl State {
             }
             // Dấu cách: kết thúc từ, có thể kích hoạt gõ tắt.
             v if v == VK_SPACE.0 as u32 => ' ',
-            // Số, dấu câu, mũi tên, Enter... → kết thúc từ.
+            // Số và dấu câu: kết thúc từ, có thể khôi phục từ sai chính tả.
+            // Gửi lại phím gốc sau phần thay thế để giữ đúng thứ tự.
+            0x30..=0x39 | 0x60..=0x6F | 0xBA..=0xC0 | 0xDB..=0xDF | 0xE2 => {
+                // Dấu kết thúc câu (bàn phím US), để viết hoa chữ đầu câu tiếp theo.
+                let punct = match (vk, mods.shift) {
+                    (0xBE, false) | (0x6E, _) => Some('.'),
+                    (0x31, true) => Some('!'),
+                    (0xBF, true) => Some('?'),
+                    _ => None,
+                };
+                let fix = self.fix_autocomplete();
+                return apply(self.engine.on_word_break(punct), Some(kb), fix);
+            }
+            // Xuống dòng: chữ đầu dòng có thể được viết hoa.
+            v if v == VK_RETURN.0 as u32 => {
+                self.engine.on_newline();
+                return false;
+            }
+            // Mũi tên, Tab... → bắt đầu từ mới.
             _ => {
                 self.engine.reset();
                 return false;
             }
         };
-        match self.engine.on_char(c) {
-            Action::Pass => false,
-            Action::Replace { backspaces, text } => {
-                send_replace(backspaces, &text);
-                true
+        let fix = self.fix_autocomplete();
+        apply(self.engine.on_char(c), None, fix)
+    }
+
+    /// Đang tắt tiếng Việt: chữ đi thẳng; chỉ theo dõi từ đang gõ nếu bật gõ tắt khi tắt tiếng Việt.
+    fn handle_english(&mut self, vk: u32, mods: Mods) -> bool {
+        if !self.cfg.macro_when_off || self.cfg.macros.is_empty() {
+            self.engine.reset();
+            return false;
+        }
+        if hotkey::is_modifier(vk) || vk == VK_CAPITAL.0 as u32 {
+            return false;
+        }
+        if mods.ctrl || mods.alt || mods.win {
+            self.engine.reset();
+            return false;
+        }
+        match vk {
+            v if v == VK_BACK.0 as u32 => {
+                self.engine.on_plain_backspace();
+                false
+            }
+            0x41..=0x5A => {
+                let c = char::from(vk as u8);
+                let c = if mods.shift ^ caps_lock_on() { c } else { c.to_ascii_lowercase() };
+                apply(self.engine.on_plain_char(c), None, false)
+            }
+            v if v == VK_SPACE.0 as u32 => {
+                let fix = self.fix_autocomplete();
+                apply(self.engine.on_plain_char(' '), None, fix)
+            }
+            _ => {
+                self.engine.reset();
+                false
             }
         }
     }
@@ -343,8 +604,36 @@ impl State {
     fn flip(&mut self) {
         self.vietnamese = !self.vietnamese;
         self.engine.reset();
+        if self.cfg.sound {
+            beep(self.vietnamese);
+        }
+        self.remember_mode();
         self.publish();
     }
+
+    /// Nhớ chế độ vừa chọn cho ứng dụng đang dùng.
+    fn remember_mode(&mut self) {
+        let is_self = SELF_EXE.get().is_some_and(|s| s.eq_ignore_ascii_case(&self.app));
+        if self.cfg.remember_per_app && !self.app.is_empty() && !is_self && self.modes.set(&self.app, self.vietnamese) {
+            let modes = self.modes.clone();
+            std::thread::spawn(move || modes.save());
+        }
+    }
+}
+
+/// Quên chế độ Anh/Việt đã nhớ của mọi ứng dụng.
+pub fn clear_app_modes() {
+    if let Some(st) = lock().as_mut() {
+        st.modes = AppModes::default();
+        st.modes.save();
+    }
+}
+
+/// Tiếng báo khi chuyển: cao = tiếng Việt, thấp = tiếng Anh. Chạy trên luồng riêng để không chặn phím.
+fn beep(vietnamese: bool) {
+    std::thread::spawn(move || unsafe {
+        let _ = windows::Win32::System::Diagnostics::Debug::Beep(if vietnamese { 880 } else { 440 }, 70);
+    });
 }
 
 fn key_input(vk: VIRTUAL_KEY, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
@@ -356,9 +645,36 @@ fn key_input(vk: VIRTUAL_KEY, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
     }
 }
 
+/// Ký tự "rỗng" dùng để xoá phần gợi ý đang bôi đen (U+202F, khoảng trắng hẹp).
+const PLACEHOLDER: u16 = 0x202F;
+
+/// Thực hiện việc engine yêu cầu. Trả về `true` nếu phím gốc phải bị chặn.
+/// `resend`: phím gốc cần gửi lại sau phần thay thế (dấu câu sau từ được khôi phục).
+/// `fix_autocomplete`: ứng dụng có ô gợi ý tự động (Excel, thanh địa chỉ...).
+fn apply(action: Action, resend: Option<&KBDLLHOOKSTRUCT>, fix_autocomplete: bool) -> bool {
+    let Action::Replace { backspaces, text } = action else { return false };
+    send_replace(backspaces, &text, fix_autocomplete);
+    if let Some(kb) = resend {
+        let flags = if kb.flags.contains(LLKHF_EXTENDED) { KEYEVENTF_EXTENDEDKEY } else { Default::default() };
+        let input = [key_input(VIRTUAL_KEY(kb.vkCode as u16), kb.scanCode as u16, flags)];
+        unsafe { SendInput(&input, std::mem::size_of::<INPUT>() as i32) };
+    }
+    true
+}
+
 /// Xoá `backspaces` ký tự rồi gõ `text` (Unicode, không phụ thuộc bảng mã).
-fn send_replace(backspaces: usize, text: &str) {
-    let mut inputs = Vec::with_capacity(backspaces * 2 + text.len() * 2);
+///
+/// Ứng dụng có gợi ý tự động (Excel, trình duyệt, Outlook...) điền sẵn phần gợi ý và bôi đen nó;
+/// Backspace đầu tiên khi đó chỉ xoá phần gợi ý chứ không xoá chữ, làm sai cả từ. Với các ứng dụng
+/// này, gõ trước một ký tự rỗng (thay chỗ phần đang bôi đen) rồi xoá thêm đúng ký tự đó.
+fn send_replace(backspaces: usize, text: &str, fix_autocomplete: bool) {
+    let mut inputs = Vec::with_capacity(backspaces * 2 + text.len() * 2 + 4);
+    let mut backspaces = backspaces;
+    if fix_autocomplete && backspaces > 0 {
+        inputs.push(key_input(VIRTUAL_KEY(0), PLACEHOLDER, KEYEVENTF_UNICODE));
+        inputs.push(key_input(VIRTUAL_KEY(0), PLACEHOLDER, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
+        backspaces += 1;
+    }
     for _ in 0..backspaces {
         inputs.push(key_input(VK_BACK, 0, Default::default()));
         inputs.push(key_input(VK_BACK, 0, KEYEVENTF_KEYUP));

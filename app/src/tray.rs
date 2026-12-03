@@ -63,6 +63,7 @@ fn icon_for(s: &Status) -> Image<'static> {
 
 fn tooltip_for(s: &Status) -> String {
     let mode = match (s.vietnamese, s.reason.as_str()) {
+        (_, "game" | "fullscreen") if s.active => "Tiếng Việt trong khung chat game".to_string(),
         (false, _) => "Tiếng Anh".to_string(),
         (true, "game") => format!("Tạm tắt: {} là game", s.app),
         (true, "fullscreen") => "Tạm tắt: đang toàn màn hình".to_string(),

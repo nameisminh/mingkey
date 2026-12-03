@@ -1,8 +1,8 @@
-//! mingkey-engine: bộ xử lý gõ tiếng Việt thuần Rust.
+//! mingkey-engine: bộ xử lý gõ tiếng Việt (Telex) thuần Rust.
 //!
-//! Engine không biết gì về hệ điều hành. Nó nhận từng phím chữ cái,
-//! giữ lại chuỗi phím thô của từ đang gõ, dựng lại toàn bộ từ sau mỗi phím
-//! và trả về hành động cần làm: để phím đi qua, hoặc xoá N ký tự rồi gõ chuỗi mới.
+//! Lõi xử lý (`ukengine`) được dịch từ UniKey của Phạm Kim Long (LGPL).
+//! Engine không biết gì về hệ điều hành: nhận từng phím, trả về việc cần làm —
+//! để phím đi qua, hoặc xoá N ký tự rồi gõ chuỗi mới.
 //!
 //! ```
 //! use mingkey_engine::{Engine, Config};
@@ -11,11 +11,10 @@
 //! assert_eq!(e.current(), "việt");
 //! ```
 
-mod telex;
-mod word;
+mod ukengine;
 
 use std::collections::HashMap;
-use word::Word;
+use ukengine::{Options, UkEngine, WORD_BREAK};
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -23,6 +22,15 @@ pub struct Config {
     pub new_tone_style: bool,
     /// Gõ `w` khi chưa có nguyên âm thì ra `ư`. Tắt nếu hay gõ chữ w.
     pub w_standalone: bool,
+    /// Kiểm tra chính tả: từ không phải tiếng Việt thì thôi bỏ dấu.
+    pub spell_check: bool,
+    /// Khi kết thúc một từ sai chính tả, trả lại đúng các phím đã gõ
+    /// (vd. gõ "windows" không bị thành "ưindows").
+    pub auto_restore: bool,
+    /// Tự viết hoa chữ đầu câu: sau `.` `!` `?` rồi dấu cách.
+    pub cap_sentence: bool,
+    /// Tự viết hoa chữ đầu dòng: sau khi xuống dòng (Enter).
+    pub cap_newline: bool,
     /// Gõ tắt: gõ khoá (chỉ chữ cái) rồi dấu cách → thay bằng nội dung.
     /// Ví dụ `"vn" → "Việt Nam"`.
     pub macros: HashMap<String, String>,
@@ -30,7 +38,27 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { new_tone_style: true, w_standalone: true, macros: HashMap::new() }
+        Config {
+            new_tone_style: true,
+            w_standalone: true,
+            spell_check: true,
+            auto_restore: true,
+            cap_sentence: false,
+            cap_newline: false,
+            macros: HashMap::new(),
+        }
+    }
+}
+
+impl Config {
+    fn options(&self) -> Options {
+        Options {
+            free_marking: true,
+            modern_style: self.new_tone_style,
+            spell_check: self.spell_check,
+            auto_restore: self.auto_restore,
+            w_standalone: self.w_standalone,
+        }
     }
 }
 
@@ -45,87 +73,207 @@ pub enum Action {
 
 pub struct Engine {
     pub config: Config,
-    raw: Vec<char>,
-    shown: String,
+    uk: UkEngine,
+    /// Vừa gõ dấu kết thúc câu (. ! ?).
+    sentence_end: bool,
+    /// Chữ cái gõ tiếp theo sẽ được viết hoa.
+    pending_cap: bool,
+    /// Vừa phục hồi từ: các chữ gõ tiếp của từ này giữ nguyên, không thêm dấu.
+    skip_word: bool,
+    /// Từ đang gõ khi tắt tiếng Việt (để gõ tắt vẫn chạy).
+    plain: String,
 }
 
 impl Engine {
     pub fn new(config: Config) -> Self {
-        Engine { config, raw: Vec::new(), shown: String::new() }
+        let uk = UkEngine::new(config.options());
+        Engine { config, uk, sentence_end: false, pending_cap: false, skip_word: false, plain: String::new() }
     }
 
     /// Chữ đang hiển thị của từ hiện tại.
-    pub fn current(&self) -> &str {
-        &self.shown
+    pub fn current(&self) -> String {
+        self.uk.current_word()
     }
 
-    /// Bắt đầu từ mới (sau dấu cách, phím mũi tên, click chuột, đổi cửa sổ...).
+    /// Bắt đầu lại (phím mũi tên, click chuột, đổi cửa sổ...).
     pub fn reset(&mut self) {
-        self.raw.clear();
-        self.shown.clear();
+        self.uk.reset();
+        self.sentence_end = false;
+        self.pending_cap = false;
+        self.skip_word = false;
+        self.plain.clear();
     }
 
-    /// Backspace: hiện tại chỉ đơn giản bắt đầu lại từ.
-    /// TODO: nhớ trạng thái để sửa dấu sau khi xoá.
-    pub fn on_backspace(&mut self) {
+    /// Xuống dòng (Enter): bắt đầu từ mới, chữ đầu dòng sẽ viết hoa nếu bật `cap_newline`.
+    pub fn on_newline(&mut self) {
         self.reset();
+        self.pending_cap = self.config.cap_newline;
     }
 
-    /// Xử lý một phím. Ký tự không phải chữ cái ASCII kết thúc từ hiện tại.
+    /// Backspace: engine nhớ trạng thái nên xoá rồi gõ tiếp vẫn bỏ dấu đúng.
+    pub fn on_backspace(&mut self) -> Action {
+        self.sentence_end = false;
+        self.pending_cap = false;
+        to_action(self.uk.process_backspace(), None)
+    }
+
+    /// Ghi nhận dấu câu / dấu cách để biết chữ tiếp theo có phải đầu câu không.
+    fn track_punct(&mut self, c: Option<char>) {
+        match c {
+            Some('.' | '!' | '?') => {
+                self.sentence_end = true;
+                self.pending_cap = false;
+            }
+            Some(' ') => {
+                if self.sentence_end && self.config.cap_sentence {
+                    self.pending_cap = true;
+                }
+                self.sentence_end = false;
+            }
+            _ => {
+                self.sentence_end = false;
+                self.pending_cap = false;
+            }
+        }
+    }
+
+    /// Xử lý một phím: chữ cái, dấu cách hoặc dấu câu.
+    /// Ký tự khác (số, ký hiệu lạ) kết thúc từ hiện tại.
     /// Dấu cách sau một khoá gõ tắt sẽ thay khoá bằng nội dung gõ tắt.
     pub fn on_char(&mut self, c: char) -> Action {
-        if !c.is_ascii_alphabetic() {
-            let action = match (c, self.macro_for_current()) {
-                (' ', Some(text)) => Action::Replace {
-                    backspaces: self.shown.chars().count(),
-                    text: format!("{text} "),
-                },
-                _ => Action::Pass,
-            };
-            self.reset();
-            return action;
+        self.uk.opts = self.config.options();
+        if c.is_ascii_alphabetic() {
+            self.sentence_end = false;
+            if self.skip_word {
+                self.pending_cap = false;
+                return Action::Pass;
+            }
+            if std::mem::take(&mut self.pending_cap) && c.is_ascii_lowercase() {
+                // Chữ đầu câu / đầu dòng: xử lý như đã gõ chữ hoa, rồi thay chữ thường trên màn hình.
+                let upper = c.to_ascii_uppercase();
+                return match self.uk.process(upper) {
+                    None => Action::Replace { backspaces: 0, text: upper.to_string() },
+                    r => to_action(r, Some(c)),
+                };
+            }
+            return to_action(self.uk.process(c), Some(c));
         }
-        self.raw.push(c);
-        let new = transform(&self.raw, &self.config);
+        self.track_punct(Some(c));
+        if std::mem::take(&mut self.skip_word) {
+            self.uk.reset();
+            return Action::Pass;
+        }
+        if c == ' '
+            && let Some(text) = self.macro_for_current()
+        {
+            let backspaces = self.current().chars().count();
+            self.uk.reset();
+            return Action::Replace { backspaces, text: format!("{text} ") };
+        }
+        if !WORD_BREAK.contains(&c) {
+            self.uk.reset();
+            return Action::Pass;
+        }
+        to_action(self.uk.process(c), Some(c))
+    }
 
-        let mut expected = self.shown.clone();
-        expected.push(c);
-        let action = if new == expected { Action::Pass } else { diff(&self.shown, &new) };
-        self.shown = new;
+    /// Kết thúc từ bằng một phím ngoài chữ cái (dấu câu, số...). `c`: ký tự nếu biết.
+    /// Nếu từ vừa gõ sai chính tả thì trả về lệnh khôi phục phím;
+    /// ứng dụng phải gửi lại phím gốc *sau* phần thay thế.
+    pub fn on_word_break(&mut self, c: Option<char>) -> Action {
+        self.track_punct(c);
+        if std::mem::take(&mut self.skip_word) {
+            self.uk.reset();
+            return Action::Pass;
+        }
+        self.uk.opts = self.config.options();
+        let action = match self.uk.process(' ') {
+            Some((backspaces, mut text)) if text.ends_with(' ') => {
+                text.pop();
+                Action::Replace { backspaces, text }
+            }
+            _ => Action::Pass,
+        };
+        self.uk.reset();
         action
+    }
+
+    /// Phục hồi từ đang gõ về đúng các phím đã bấm ("vieetj" → "việt" → "vieetj").
+    /// Các chữ gõ tiếp của từ này giữ nguyên, tới khi hết từ.
+    pub fn restore_word(&mut self) -> Action {
+        let shown = self.current();
+        let keys = self.uk.current_keys();
+        if shown.is_empty() || shown == keys {
+            return Action::Pass;
+        }
+        self.reset();
+        self.skip_word = true;
+        Action::Replace { backspaces: shown.chars().count(), text: keys }
+    }
+
+    /// Một phím khi đang *tắt* tiếng Việt: chữ đi thẳng, chỉ theo dõi để gõ tắt vẫn chạy.
+    pub fn on_plain_char(&mut self, c: char) -> Action {
+        if c.is_ascii_alphabetic() {
+            self.plain.push(c);
+            return Action::Pass;
+        }
+        let word = std::mem::take(&mut self.plain);
+        if c == ' ' && !word.is_empty() {
+            let m = &self.config.macros;
+            if let Some(text) = m.get(&word).or_else(|| m.get(&word.to_lowercase())) {
+                return Action::Replace { backspaces: word.chars().count(), text: format!("{text} ") };
+            }
+        }
+        Action::Pass
+    }
+
+    /// Backspace khi đang tắt tiếng Việt.
+    pub fn on_plain_backspace(&mut self) {
+        self.plain.pop();
     }
 
     /// Nội dung gõ tắt cho từ vừa gõ: khớp theo chữ hiện trên màn hình,
     /// rồi theo phím thô (để "vn" vẫn khớp dù Telex có biến đổi), không phân biệt hoa thường.
     fn macro_for_current(&self) -> Option<String> {
-        if self.shown.is_empty() || self.config.macros.is_empty() {
+        if self.config.macros.is_empty() {
             return None;
         }
-        let raw: String = self.raw.iter().collect();
+        let shown = self.current();
+        if shown.is_empty() {
+            return None;
+        }
+        let raw = self.uk.current_keys();
         let m = &self.config.macros;
-        [self.shown.as_str(), raw.as_str()]
+        [shown.as_str(), raw.as_str()]
             .iter()
             .find_map(|k| m.get(*k).or_else(|| m.get(&k.to_lowercase())))
             .cloned()
     }
 }
 
-/// Dựng lại từ từ chuỗi phím thô.
-pub fn transform(raw: &[char], cfg: &Config) -> String {
-    let mut w = Word::default();
-    for &k in raw {
-        telex::apply(&mut w, k, cfg);
+fn to_action(r: Option<(usize, String)>, typed: Option<char>) -> Action {
+    match r {
+        None => Action::Pass,
+        // Kết quả đúng bằng phím vừa gõ: để phím đi qua cho nhẹ.
+        Some((0, text)) if typed.is_some_and(|c| text.chars().eq([c])) => Action::Pass,
+        Some((backspaces, text)) => Action::Replace { backspaces, text },
     }
-    w.fix_uo();
-    w.render(cfg.new_tone_style)
 }
 
-fn diff(old: &str, new: &str) -> Action {
-    let common = old.chars().zip(new.chars()).take_while(|(a, b)| a == b).count();
-    Action::Replace {
-        backspaces: old.chars().count() - common,
-        text: new.chars().skip(common).collect(),
+/// Gõ một chuỗi phím và trả về chữ trên màn hình (dùng để thử).
+pub fn transform(raw: &[char], cfg: &Config) -> String {
+    let mut e = Engine::new(cfg.clone());
+    let mut screen: Vec<char> = Vec::new();
+    for &c in raw {
+        match e.on_char(c) {
+            Action::Pass => screen.push(c),
+            Action::Replace { backspaces, text } => {
+                screen.truncate(screen.len().saturating_sub(backspaces));
+                screen.extend(text.chars());
+            }
+        }
     }
+    screen.into_iter().collect()
 }
 
 #[cfg(test)]
@@ -139,6 +287,87 @@ mod tests {
     fn t_old(raw: &str) -> String {
         let cfg = Config { new_tone_style: false, ..Config::default() };
         transform(&raw.chars().collect::<Vec<_>>(), &cfg)
+    }
+
+    fn screen(e: &mut Engine, screen: &mut String, a: Action, typed: Option<char>) {
+        match a {
+            Action::Pass => screen.extend(typed),
+            Action::Replace { backspaces, text } => {
+                for _ in 0..backspaces {
+                    screen.pop();
+                }
+                screen.push_str(&text);
+            }
+        }
+        let _ = e;
+    }
+
+    #[test]
+    fn restore_word() {
+        let mut e = Engine::new(Config::default());
+        let mut s = String::new();
+        for c in "vieetj".chars() {
+            let a = e.on_char(c);
+            screen(&mut e, &mut s, a, Some(c));
+        }
+        assert_eq!(s, "việt");
+        let a = e.restore_word();
+        screen(&mut e, &mut s, a, None);
+        assert_eq!(s, "vieetj");
+        // Gõ tiếp trong từ này: giữ nguyên, không thêm dấu.
+        for c in "s ".chars() {
+            let a = e.on_char(c);
+            screen(&mut e, &mut s, a, Some(c));
+        }
+        // Từ sau lại gõ tiếng Việt bình thường.
+        for c in "vieetj".chars() {
+            let a = e.on_char(c);
+            screen(&mut e, &mut s, a, Some(c));
+        }
+        assert_eq!(s, "vieetjs việt");
+        // Không có gì để phục hồi.
+        let mut e = Engine::new(Config::default());
+        assert_eq!(e.restore_word(), Action::Pass);
+        e.on_char('a');
+        assert_eq!(e.restore_word(), Action::Pass);
+    }
+
+    #[test]
+    fn macros_when_vietnamese_off() {
+        let mut cfg = Config::default();
+        cfg.macros.insert("vn".into(), "Việt Nam".into());
+        let mut e = Engine::new(cfg);
+        let mut s = String::new();
+        for c in "vnx vn ".chars() {
+            let a = e.on_plain_char(c);
+            screen(&mut e, &mut s, a, Some(c));
+        }
+        assert_eq!(s, "vnx Việt Nam ");
+        // Xoá bớt rồi gõ lại vẫn khớp.
+        let mut s = String::new();
+        for c in "vnn".chars() {
+            let a = e.on_plain_char(c);
+            screen(&mut e, &mut s, a, Some(c));
+        }
+        e.on_plain_backspace();
+        s.pop();
+        let a = e.on_plain_char(' ');
+        screen(&mut e, &mut s, a, Some(' '));
+        assert_eq!(s, "Việt Nam ");
+    }
+
+    /// Gõ tự do: dấu thanh, mũ, móc, đ gõ ở đâu trong từ cũng được.
+    #[test]
+    fn free_order() {
+        for (raw, want) in [
+            ("cuoojc", "cuộc"), ("cuojoc", "cuộc"), ("cuocoj", "cuộc"), ("cuocjo", "cuộc"),
+            ("nguoiwf", "người"), ("nguoifw", "người"), ("truongwf", "trường"),
+            ("tiengse", "tiếng"), ("vietje", "việt"), ("motjo", "một"), ("docjd", "đọc"),
+            ("dauafd", "đầu"), ("nuocsw", "nước"), ("ruowuj", "rượu"), ("nhungxw", "những"),
+            ("chuyeren", "chuyển"), ("giuaxw", "giữa"), ("khongro", "khổng"), ("nguyenxe", "nguyễn"),
+        ] {
+            assert_eq!(t(raw), want, "{raw}");
+        }
     }
 
     #[test]
@@ -156,11 +385,15 @@ mod tests {
 
     #[test]
     fn horn_rules() {
+        assert_eq!(t("uw"), "ư");
+        assert_eq!(t("Uw"), "Ư");
         assert_eq!(t("muaw"), "mưa");
         assert_eq!(t("quawn"), "quăn");
         assert_eq!(t("xoawn"), "xoăn");
         assert_eq!(t("cuwus"), "cứu");
         assert_eq!(t("thuowng"), "thương");
+        assert_eq!(t("ow"), "ơ");
+        assert_eq!(t("aw"), "ă");
     }
 
     #[test]
@@ -171,12 +404,10 @@ mod tests {
         assert_eq!(t("huwou"), "hươu");
         assert_eq!(t("hwong"), "hương");
         assert_eq!(t("tuwongf"), "tường");
-        // Gõ đủ "uwow" hay "uow" vẫn đúng như trước.
         assert_eq!(t("nguwowif"), "người");
         assert_eq!(t("thuowng"), "thương");
         // "ưo" ở cuối từ: chờ người gõ quyết định.
         assert_eq!(t("tuwo"), "tưo");
-        // Các vần ư khác không bị ảnh hưởng.
         assert_eq!(t("huwu"), "hưu");
         assert_eq!(t("muwa"), "mưa");
         assert_eq!(t("luwux"), "lữu");
@@ -184,21 +415,10 @@ mod tests {
 
     #[test]
     fn engine_actions_for_uw_word() {
-        // Mô phỏng đúng những gì hook gửi đi khi gõ "tuwong".
         let mut e = Engine::new(Config::default());
-        let mut screen = String::new();
-        for c in "tuwong".chars() {
-            match e.on_char(c) {
-                Action::Pass => screen.push(c),
-                Action::Replace { backspaces, text } => {
-                    for _ in 0..backspaces {
-                        screen.pop();
-                    }
-                    screen.push_str(&text);
-                }
-            }
-        }
-        assert_eq!(screen, "tương");
+        assert_eq!(e.on_char('u'), Action::Pass);
+        assert_eq!(e.on_char('w'), Action::Replace { backspaces: 1, text: "ư".into() });
+        assert_eq!(e.current(), "ư");
     }
 
     #[test]
@@ -220,12 +440,20 @@ mod tests {
     }
 
     #[test]
+    fn tone_moves_while_typing() {
+        assert_eq!(t("hoafn"), "hoàn");
+        assert_eq!(t("muaf"), "mùa");
+        assert_eq!(t("tieesng"), "tiếng");
+    }
+
+    #[test]
     fn undo_by_repeating() {
         assert_eq!(t("ass"), "as");
         assert_eq!(t("aaa"), "aa");
         assert_eq!(t("ddd"), "dd");
         assert_eq!(t("aww"), "aw");
         assert_eq!(t("asz"), "a");
+        assert_eq!(t("ww"), "w");
     }
 
     #[test]
@@ -242,12 +470,37 @@ mod tests {
         assert_eq!(t("tw"), "tư");
         let cfg = Config { w_standalone: false, ..Config::default() };
         assert_eq!(transform(&['w'], &cfg), "w");
+        assert_eq!(transform(&"uw".chars().collect::<Vec<_>>(), &cfg), "ư");
     }
 
     #[test]
     fn no_vowel_keeps_keys() {
         assert_eq!(t("s"), "s");
         assert_eq!(t("str"), "str");
+    }
+
+    #[test]
+    fn spell_check_and_restore() {
+        // Từ tiếng Anh: gõ xong dấu cách thì trả lại đúng phím đã gõ.
+        assert_eq!(t("windows "), "windows ");
+        assert_eq!(t("class "), "class ");
+        assert_eq!(t("tieengs "), "tiếng ");
+        let cfg = Config { auto_restore: false, ..Config::default() };
+        assert_eq!(transform(&"windows ".chars().collect::<Vec<_>>(), &cfg), "ưindows ");
+    }
+
+    #[test]
+    fn backspace_keeps_state() {
+        let mut e = Engine::new(Config::default());
+        for c in "toans".chars() {
+            e.on_char(c);
+        }
+        assert_eq!(e.current(), "toán");
+        // Xoá "n": dấu chuyển từ a về o (toá → tóa kiểu cũ, kiểu mới vẫn toá).
+        assert_eq!(e.on_backspace(), Action::Pass);
+        assert_eq!(e.current(), "toá");
+        e.on_char('n');
+        assert_eq!(e.current(), "toán");
     }
 
     #[test]
@@ -265,11 +518,34 @@ mod tests {
         };
         assert_eq!(typed("vn "), Action::Replace { backspaces: 2, text: "Việt Nam ".into() });
         assert_eq!(typed("VN "), Action::Replace { backspaces: 2, text: "Việt Nam ".into() });
-
         assert_eq!(typed("ko "), Action::Replace { backspaces: 2, text: "không ".into() });
         assert_eq!(typed("abc "), Action::Pass);
         // Dấu câu không kích hoạt gõ tắt.
         assert_eq!(typed("vn."), Action::Pass);
+    }
+
+    #[test]
+    fn auto_capitalize() {
+        let cfg = Config { cap_sentence: true, cap_newline: true, ..Config::default() };
+        let tc = |s: &str| transform(&s.chars().collect::<Vec<_>>(), &cfg);
+        assert_eq!(tc("xin chaof. tooi laf minh"), "xin chào. Tôi là minh");
+        assert_eq!(tc("thees aj? dduwowcj! ok"), "thế ạ? Được! Ok");
+        // Không có dấu cách sau dấu chấm (vd. tên miền) thì không viết hoa.
+        assert_eq!(tc("google.com"), "google.com");
+        // Tắt thì giữ nguyên.
+        assert_eq!(t("xin chaof. tooi"), "xin chào. tôi");
+
+        let mut e = Engine::new(cfg);
+        e.on_newline();
+        assert_eq!(e.on_char('v'), Action::Replace { backspaces: 0, text: "V".into() });
+        for c in "ieetj".chars() {
+            e.on_char(c);
+        }
+        assert_eq!(e.current(), "Việt");
+        // Dấu chấm qua on_word_break (hook không biết ký tự thì không viết hoa).
+        e.on_word_break(Some('.'));
+        e.on_char(' ');
+        assert_eq!(e.on_char('a'), Action::Replace { backspaces: 0, text: "A".into() });
     }
 
     #[test]
@@ -283,3 +559,5 @@ mod tests {
         assert_eq!(e.current(), "");
     }
 }
+
+

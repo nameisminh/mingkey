@@ -13,8 +13,9 @@ const api = T
 
 function mockBackend() {
   let cfg = {
-    vietnamese: true, toggle_key: "Alt+Z", new_tone_style: true, w_standalone: true,
-    auto_off_fullscreen: true, pass_held_keys: true, close_to_tray: true,
+    vietnamese: true, toggle_key: "Alt+Z", new_tone_style: true, w_standalone: true, spell_check: true, auto_restore: true, cap_sentence: true, cap_newline: true, fix_autocomplete: true, game_chat_enter: true, unhook_in_game: false,
+    auto_off_fullscreen: true, pass_held_keys: true, close_to_tray: true, auto_update: true,
+    remember_per_app: false, restore_key: "", off_non_us_layout: true, macro_when_off: false, sound: false, show_on_start: false, theme: "system",
     games: ["valorant.exe", "cs2.exe", "minecraft.exe"], macros: { dc: "được", ko: "không", vn: "Việt Nam" },
   };
   const status = { vietnamese: true, active: true, reason: "", app: "chrome.exe", last_app: "chrome.exe", hotkey: "Alt+Z" };
@@ -31,10 +32,27 @@ function mockBackend() {
     list_apps: () => [{ exe: "chrome.exe", title: "Google Chrome" }, { exe: "Discord.exe", title: "Discord" }, { exe: "steam.exe", title: "Steam" }],
     get_autostart: () => auto,
     set_autostart: ({ on }) => (auto = on),
+    is_elevated: () => false,
+    set_run_as_admin: ({ on }) => { cfg.run_as_admin = on; return structuredClone(cfg); },
+    relaunch_as_admin: () => null,
+    clear_app_modes: () => null,
     open_config_folder: () => null,
     config_path: () => "%APPDATA%\\mingkey\\config.toml",
+    app_version: () => "0.1.0",
+    check_update: () => new Promise((r) => setTimeout(() => r({ version: "0.2.0", current: "0.1.0", notes: "Sửa lỗi gõ uw, giao diện mới" }), 500)),
+    install_update: async () => {
+      for (let d = 0; d <= 4; d++) {
+        await new Promise((r) => setTimeout(r, 250));
+        events["update-progress"]?.({ state: "downloading", downloaded: d * 550000, total: 2200000 });
+      }
+      events["update-progress"]?.({ state: "installing" });
+    },
   };
-  return { invoke: async (cmd, args = {}) => h[cmd](args), listen: async (_e, fn) => subs.push(fn) };
+  const events = {};
+  return {
+    invoke: async (cmd, args = {}) => h[cmd](args),
+    listen: async (ev, fn) => (ev === "status" ? subs.push(fn) : (events[ev] = fn)),
+  };
 }
 
 // ---------- Tiện ích ----------
@@ -85,9 +103,11 @@ function renderStatus(s) {
   $("#seg").classList.toggle("paused", paused);
   $("#state").className = "state " + (s.active ? "on" : paused ? "paused" : "");
   $("#stateText").textContent = s.active
-    ? "Đang gõ tiếng Việt" + (s.app ? ` · ${s.app}` : "")
+    ? (s.reason ? "Đang gõ tiếng Việt trong khung chat game" : "Đang gõ tiếng Việt" + (s.app ? ` · ${s.app}` : ""))
     : paused
-      ? (s.reason === "game" ? `Tạm tắt: ${s.app} là game` : "Tạm tắt: đang toàn màn hình")
+      ? (s.reason === "game" ? `Tạm tắt: ${s.app} là game (Enter để chat có dấu)`
+        : s.reason === "layout" ? "Tạm tắt: bàn phím đang không phải tiếng Anh"
+        : "Tạm tắt: đang toàn màn hình (Enter để chat có dấu)")
       : "Đang gõ tiếng Anh";
   $("#stateKey").innerHTML = s.hotkey ? kbdHtml(s.hotkey) : "";
   renderLastApp();
@@ -105,6 +125,8 @@ $("#seg").addEventListener("click", (e) => {
 function render() {
   $$("[data-cfg]").forEach((el) => (el.checked = !!cfg[el.dataset.cfg]));
   $("#toneDemo").textContent = cfg.new_tone_style ? "hoà, thuỷ, khoẻ" : "hòa, thủy, khỏe";
+  document.documentElement.dataset.theme = cfg.theme || "system";
+  $("#theme").value = cfg.theme || "system";
   if (!recording) renderHotkey();
   renderGames();
   renderMacros();
@@ -114,36 +136,61 @@ document.addEventListener("change", (e) => {
   if (el) save({ [el.dataset.cfg]: el.checked });
 });
 
-// ---------- Phím chuyển ----------
-const PRESETS = ["Alt+Z", "Ctrl+Shift", "Ctrl+Space", "Ctrl+`", "F9"];
+// ---------- Phím chuyển / phím phục hồi từ ----------
+// Hai ô ghi phím dùng chung một bộ ghi; `recording.target` cho biết đang ghi ô nào.
+const HK = {
+  toggle: { key: "toggle_key", row: "#hkRow", show: "#hkShow", rec: "#hkRecord", chips: "#presets", err: "#hkErr", label: "Phím chuyển",
+    presets: ["Alt+Z", "Ctrl+Shift", "Ctrl+Space", "Ctrl+`", "F9"] },
+  restore: { key: "restore_key", row: "#rkRow", show: "#rkShow", rec: "#rkRecord", chips: "#rkPresets", err: "#rkErr", label: "Phím phục hồi từ",
+    presets: ["Ctrl+Space", "Ctrl+Shift+Space", "Alt+X", "F8"] },
+};
 let recording = null;
 let resumeVi = false;
 
 function renderHotkey(live) {
-  const row = $("#hkRow");
-  row.classList.toggle("rec", !!recording);
-  $("#hkShow").innerHTML = recording
-    ? live ? kbdHtml(live) + " …" : '<span class="val">Nhấn tổ hợp phím… (Esc để huỷ)</span>'
-    : kbdHtml(cfg.toggle_key);
-  $("#hkRecord").textContent = recording ? "Huỷ" : "Đổi";
-  $("#presets").innerHTML = PRESETS.map((p) => `<button class="chip mono ${p === cfg.toggle_key ? "on" : ""}" data-p="${esc(p)}">${esc(p)}</button>`).join("");
+  for (const [id, h] of Object.entries(HK)) {
+    const rec = recording?.target === id;
+    const val = cfg[h.key];
+    $(h.row).classList.toggle("rec", rec);
+    $(h.show).innerHTML = rec
+      ? live ? kbdHtml(live) + " …" : '<span class="val">Nhấn tổ hợp phím… (Esc để huỷ)</span>'
+      : val ? kbdHtml(val) : '<span class="val">Đang tắt</span>';
+    $(h.rec).textContent = rec ? "Huỷ" : "Đổi";
+    $(h.chips).innerHTML = h.presets.map((p) => `<button class="chip mono ${p === val ? "on" : ""}" data-p="${esc(p)}">${esc(p)}</button>`).join("");
+  }
+  $("#rkClear").hidden = !cfg.restore_key || recording?.target === "restore";
 }
 
-async function useHotkey(text) {
-  const err = $("#hkErr");
+async function useHotkey(target, text) {
+  const h = HK[target];
+  const err = $(h.err);
   err.hidden = true;
   try {
-    const norm = await api.invoke("check_hotkey", { text });
-    await save({ toggle_key: norm }, `Phím chuyển: ${norm}`);
+    const norm = text ? await api.invoke("check_hotkey", { text }) : "";
+    const prev = cfg;
+    cfg = { ...cfg, [h.key]: norm };
+    try {
+      cfg = await api.invoke("save_config", { cfg });
+    } catch (e) {
+      cfg = prev;
+      throw e;
+    }
+    render();
+    toast(norm ? `${h.label}: ${norm}` : `Đã tắt ${h.label.toLowerCase()}`);
   } catch (e) {
+    render();
     err.textContent = String(e);
     err.hidden = false;
   }
 }
-$("#presets").addEventListener("click", (e) => {
-  const b = e.target.closest("[data-p]");
-  if (b) useHotkey(b.dataset.p);
-});
+for (const [id, h] of Object.entries(HK)) {
+  $(h.chips).addEventListener("click", (e) => {
+    const b = e.target.closest("[data-p]");
+    if (b) useHotkey(id, b.dataset.p);
+  });
+  $(h.rec).addEventListener("click", () => (recording ? stopRec() : startRec(id)));
+}
+$("#rkClear").addEventListener("click", () => useHotkey("restore", ""));
 
 const MODS = [["Control", "Ctrl"], ["Alt", "Alt"], ["Shift", "Shift"], ["Meta", "Win"]];
 const modNames = (set) => MODS.filter(([k]) => set.has(k)).map(([, n]) => n);
@@ -155,21 +202,21 @@ function keyName(e) {
   return { Space: "Space", Backquote: "`", CapsLock: "CapsLock" }[c] ?? null;
 }
 
-async function startRec() {
+async function startRec(target) {
   // Tạm tắt tiếng Việt để phím bấm khi ghi không bị thêm dấu.
   resumeVi = !!status?.vietnamese;
   if (resumeVi) await setVietnamese(false);
-  recording = { down: new Set(), peak: new Set() };
-  $("#hkErr").hidden = true;
+  recording = { target, down: new Set(), peak: new Set() };
+  $(HK[target].err).hidden = true;
   renderHotkey();
 }
 async function stopRec(result) {
+  const target = recording.target;
   recording = null;
-  if (result) await useHotkey(result);
+  if (result) await useHotkey(target, result);
   renderHotkey();
   if (resumeVi) await setVietnamese(true);
 }
-$("#hkRecord").addEventListener("click", () => (recording ? stopRec() : startRec()));
 
 window.addEventListener("keydown", (e) => {
   if (!recording) return;
@@ -183,8 +230,9 @@ window.addEventListener("keydown", (e) => {
   }
   const name = keyName(e);
   if (!name) {
-    $("#hkErr").textContent = `Phím “${e.key}” chưa hỗ trợ.`;
-    $("#hkErr").hidden = false;
+    const err = $(HK[recording.target].err);
+    err.textContent = `Phím “${e.key}” chưa hỗ trợ.`;
+    err.hidden = false;
     return;
   }
   const held = new Set([e.ctrlKey && "Control", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Meta"].filter(Boolean));
@@ -282,12 +330,105 @@ $("#autostart").addEventListener("change", async (e) => {
     toast(String(err), true);
   }
 });
+$("#runAdmin").addEventListener("change", async (e) => {
+  try {
+    cfg = await api.invoke("set_run_as_admin", { on: e.target.checked });
+    $("#autostart").checked = await api.invoke("get_autostart");
+  } catch (err) {
+    e.target.checked = !e.target.checked;
+    toast(String(err), true);
+  }
+});
+$("#relaunchAdmin").addEventListener("click", async () => {
+  try {
+    await api.invoke("relaunch_as_admin");
+  } catch (err) {
+    toast(String(err), true);
+  }
+});
+async function renderAdmin() {
+  const elevated = await api.invoke("is_elevated");
+  $("#runAdmin").checked = !!cfg.run_as_admin;
+  $("#adminText").textContent = elevated ? "Đang chạy bằng quyền admin" : "Đang chạy bằng quyền thường";
+  $("#relaunchAdmin").hidden = elevated;
+}
+$("#theme").addEventListener("change", (e) => save({ theme: e.target.value }));
+$("#clearModes").addEventListener("click", async () => {
+  await api.invoke("clear_app_modes");
+  toast("Đã quên chế độ của mọi ứng dụng");
+});
 $("#openFolder").addEventListener("click", () => api.invoke("open_config_folder"));
 $("#resetAll").addEventListener("click", async () => {
   if (!confirm("Đưa mọi cài đặt về mặc định?")) return;
   cfg = await api.invoke("reset_config");
   render();
   toast("Đã khôi phục mặc định");
+});
+
+// ---------- Cập nhật ----------
+let pendingUpdate = null;
+
+function showUpdate(info) {
+  pendingUpdate = info;
+  const has = !!info;
+  $("#updRow").hidden = !has;
+  $("#updBanner").hidden = !has;
+  if (!has) return;
+  $("#newVer").textContent = info.version;
+  $("#updNotes").textContent = info.notes || "";
+  $("#updText").textContent = `Có bản ${info.version}`;
+  $("#updBanner").innerHTML = `Có bản mới MingKey ${esc(info.version)} <b>Cập nhật</b>`;
+}
+
+async function checkUpdate() {
+  const btn = $("#updCheck");
+  btn.disabled = true;
+  btn.textContent = "Đang kiểm tra…";
+  $("#updText").textContent = "Đang kiểm tra…";
+  try {
+    const info = await api.invoke("check_update");
+    showUpdate(info);
+    if (!info) $("#updText").textContent = "Đang dùng bản mới nhất";
+  } catch (e) {
+    $("#updText").textContent = String(e);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Kiểm tra";
+  }
+}
+
+async function installUpdate() {
+  $("#updInstall").disabled = true;
+  $("#updProgRow").hidden = false;
+  $("#updProgText").textContent = "Đang tải bản mới…";
+  try {
+    await api.invoke("install_update");
+  } catch (e) {
+    $("#updProgRow").hidden = true;
+    $("#updInstall").disabled = false;
+    toast(String(e), true);
+  }
+}
+
+function onProgress(p) {
+  $("#updProgRow").hidden = false;
+  const bar = $("#updBar");
+  if (p.state === "downloading") {
+    const mb = (n) => (n / 1048576).toFixed(1);
+    bar.parentElement.classList.toggle("indeterminate", !p.total);
+    bar.style.width = p.total ? `${Math.min(100, (p.downloaded / p.total) * 100)}%` : "";
+    $("#updProgText").textContent = p.total ? `Đang tải… ${mb(p.downloaded)} / ${mb(p.total)} MB` : `Đang tải… ${mb(p.downloaded)} MB`;
+  } else if (p.state === "installing") {
+    bar.parentElement.classList.add("indeterminate");
+    $("#updProgText").textContent = "Đang cài, MingKey sẽ tự mở lại…";
+  }
+}
+
+$("#updCheck").addEventListener("click", checkUpdate);
+$("#updInstall").addEventListener("click", installUpdate);
+$("#updBanner").addEventListener("click", () => {
+  $$("#tabs button").forEach((x) => x.classList.toggle("on", x.dataset.page === "other"));
+  $$(".page").forEach((p) => p.classList.toggle("on", p.id === "page-other"));
 });
 
 // ---------- Khởi động ----------
@@ -297,5 +438,9 @@ $("#resetAll").addEventListener("click", async () => {
   renderStatus(await api.invoke("get_status"));
   await api.listen("status", renderStatus);
   $("#autostart").checked = await api.invoke("get_autostart");
+  await renderAdmin();
   $("#cfgPath").textContent = await api.invoke("config_path");
+  $("#curVer").textContent = await api.invoke("app_version");
+  await api.listen("update-available", showUpdate);
+  await api.listen("update-progress", onProgress);
 })();

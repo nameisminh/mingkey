@@ -17,7 +17,7 @@ Bộ gõ tiếng Việt viết bằng Rust cho Windows, **tự tắt khi chơi g
 
 ```
 mingkey/
-├── engine/          mingkey-engine: xử lý Telex và gõ tắt, thuần Rust, có unit test
+├── engine/          mingkey-engine: lõi UniKey dịch sang Rust (Telex, kiểm tra chính tả, khôi phục phím), LGPL
 └── app/             MingKey.exe (Tauri)
     ├── src/
     │   ├── hook.rs        hook bàn phím trên luồng riêng, trạng thái dùng chung, nhận diện game
@@ -31,10 +31,18 @@ mingkey/
     └── icons/
 ```
 
-**Luồng xử lý:** hook `WH_KEYBOARD_LL` bắt phím → `Engine::on_char` dựng lại cả từ từ chuỗi phím thô →
-nếu khác với chữ gốc thì chặn phím, gửi `Backspace × N` + chữ Unicode bằng `SendInput`.
+**Luồng xử lý:** hook `WH_KEYBOARD_LL` bắt phím → `Engine::on_char` đưa phím vào lõi UniKey →
+nếu cần đổi chữ thì chặn phím, gửi `Backspace × N` + chữ Unicode bằng `SendInput`.
 Phím do `SendInput` sinh ra mang cờ `LLKHF_INJECTED` nên hook bỏ qua, không bị lặp.
-Hook chỉ `try_lock` trạng thái: nếu giao diện đang giữ khoá thì phím đi qua, không bao giờ làm treo bàn phím.
+Lõi nhớ trạng thái từng chữ nên Backspace rồi gõ tiếp vẫn đặt dấu đúng; gõ xong một từ sai chính tả
+(dấu cách, dấu câu) thì trả lại đúng các phím đã gõ.
+
+## Giấy phép
+
+- `engine/` dịch từ lõi `ukengine` của UniKey (Copyright © 2000-2005 Phạm Kim Long), nên theo
+  **GNU LGPL phiên bản 2 trở lên**, xem [engine/COPYING](engine/COPYING). Mã nguồn gốc lấy từ
+  [ibus-unikey](https://github.com/vn-input/ibus-unikey/tree/master/ukengine).
+- Phần còn lại (`app/`, `scripts/`) theo MIT.
 
 ## Chống phiền khi chơi game
 
@@ -77,6 +85,23 @@ cargo build -p mingkey --release
 - Chạy với `--tray` thì chỉ hiện icon khay, không mở cửa sổ (khởi động cùng Windows dùng cách này).
 - Xem trước giao diện bằng trình duyệt: mở `app/ui/index.html` qua một máy chủ tĩnh. Khi đó `app.js` tự dùng backend giả.
 
+## Tự cập nhật
+
+App kiểm tra bản mới 15 giây sau khi mở, rồi cứ 6 tiếng kiểm tra lại. Bạn cũng có thể bấm **Khác → Cập nhật → Kiểm tra**. Nếu có bản mới:
+- Một dòng báo hiện ở đầu cửa sổ. Bấm **Cập nhật ngay** để tải và cài.
+- Nếu bật **Tự cập nhật** (mặc định bật), app tự tải, cài ở chế độ chỉ hiện thanh tiến trình, rồi tự mở lại.
+
+App đọc `latest.json` từ bản phát hành mới nhất trên GitHub (`releases/latest/download/latest.json`). Bộ cài tải về được kiểm tra chữ ký bằng khoá công khai trong `app/tauri.conf.json`, nên chỉ những bản do bạn ký mới cài được.
+
+**Phát hành bản mới:**
+
+```powershell
+.\scripts\release.ps1 -Version 0.2.0 -Notes "Sửa lỗi gõ uw"            # chỉ build, xem trước
+.\scripts\release.ps1 -Version 0.2.0 -Notes "Sửa lỗi gõ uw" -Publish   # commit, tag, tạo GitHub Release
+```
+
+> **Khoá riêng** nằm ở `%USERPROFILE%\.tauri\mingkey.key`. Không commit, không chia sẻ file này, và nhớ sao lưu: mất khoá thì các bản đã cài không nhận được bản cập nhật mới nữa.
+
 ## Luật gõ (Telex)
 
 - Dấu thanh: `s` sắc, `f` huyền, `r` hỏi, `x` ngã, `j` nặng, `z` xoá dấu. Gõ cuối từ được: `tieengs` → `tiếng`.
@@ -98,7 +123,7 @@ cargo build -p mingkey --release
 
 ## Tham khảo
 
-Mã ở đây viết mới, không chép từ các dự án dưới đây (nhiều dự án dùng GPL).
+Trừ lõi gõ dịch từ UniKey (xem phần Giấy phép), mã ở đây viết mới, không chép từ các dự án dưới đây.
 
 **Bộ gõ viết bằng Rust**
 - [huytd/goxkey](https://github.com/huytd/goxkey): bộ gõ Telex/VNI bằng Rust cho macOS
@@ -108,7 +133,7 @@ Mã ở đây viết mới, không chép từ các dự án dưới đây (nhi�
 
 **Bộ gõ khác**
 - [tuyenvm/OpenKey](https://github.com/tuyenvm/OpenKey): C++, đa nền tảng, GPL-3.0
-- [UniKey source](https://www.unikey.org/source.html): engine gốc của UniKey (GPL), x-unikey
+- [UniKey source](https://www.unikey.org/source.html): engine gốc của UniKey (LGPL), x-unikey
 - [phatMT97/VKey](https://github.com/phatMT97/VKey): viết lại từ NextKey/OpenKey
 - [dct/xvnkb](https://github.com/dct/xvnkb): bộ gõ cổ điển cho X11
 

@@ -13,13 +13,14 @@
       <button data-v="0">English</button>
     </div>
     <div class="state" id="state"><i></i><span id="stateText">…</span><span class="hk" id="stateKey"></span></div>
+    <button class="banner" id="updBanner" hidden></button>
   </header>
 
   <nav class="tabs" id="tabs">
     <button data-page="general" class="on">Chung</button>
     <button data-page="games">Game</button>
     <button data-page="macros">Gõ tắt</button>
-    <button data-page="other">Khác</button>
+    <button data-page="other">Hệ thống</button>
   </nav>
 
   <main>
@@ -31,6 +32,13 @@
           <div class="row"><div class="t">Kiểu gõ</div><span class="val">Telex</span></div>
           <label class="row"><div class="t">Đặt dấu kiểu mới<small id="toneDemo">hoà, thuỷ</small></div><span class="sw"><input type="checkbox" data-cfg="new_tone_style"><span></span></span></label>
           <label class="row"><div class="t">Gõ w ra ư<small>wf → ừ, tw → tư</small></div><span class="sw"><input type="checkbox" data-cfg="w_standalone"><span></span></span></label>
+          <label class="row"><div class="t">Kiểm tra chính tả<small>Từ không phải tiếng Việt thì không bỏ dấu</small></div><span class="sw"><input type="checkbox" data-cfg="spell_check"><span></span></span></label>
+          <label class="row"><div class="t">Tự khôi phục từ sai<small>windows không thành ưindows</small></div><span class="sw"><input type="checkbox" data-cfg="auto_restore"><span></span></span></label>
+          <label class="row"><div class="t">Viết hoa đầu câu<small>Sau dấu . ! ? và dấu cách</small></div><span class="sw"><input type="checkbox" data-cfg="cap_sentence"><span></span></span></label>
+          <label class="row"><div class="t">Viết hoa đầu dòng<small>Sau khi bấm Enter xuống dòng</small></div><span class="sw"><input type="checkbox" data-cfg="cap_newline"><span></span></span></label>
+          <label class="row"><div class="t">Sửa lỗi ô gợi ý tự động<small>Excel, Google Sheets/Docs, thanh địa chỉ trình duyệt, Outlook, LibreOffice, WPS</small></div><span class="sw"><input type="checkbox" data-cfg="fix_autocomplete"><span></span></span></label>
+          <label class="row"><div class="t">Nhớ Anh/Việt theo từng ứng dụng<small>Chuyển sang ứng dụng nào thì tự về chế độ đã dùng ở đó, vd. VS Code luôn tiếng Anh</small></div><span class="sw"><input type="checkbox" data-cfg="remember_per_app"><span></span></span></label>
+          <label class="row"><div class="t">Tắt khi bàn phím không phải tiếng Anh<small>Đang dùng bộ gõ Nhật, Trung, Hàn hoặc bàn phím tiếng Việt của Windows</small></div><span class="sw"><input type="checkbox" data-cfg="off_non_us_layout"><span></span></span></label>
           <label class="row"><div class="t">Bật tiếng Việt khi mở</div><span class="sw"><input type="checkbox" data-cfg="vietnamese"><span></span></span></label>
         </div>
       </div>
@@ -48,6 +56,19 @@
       </div>
 
       <div class="group">
+        <h4>Phím phục hồi từ</h4>
+        <div class="list">
+          <div class="row" id="rkRow">
+            <div class="t"><span id="rkShow"></span><small>Đưa từ đang gõ về đúng phím đã bấm: việt → vieetj</small></div>
+            <button class="btn" id="rkClear">Tắt</button>
+            <button class="btn" id="rkRecord">Đổi</button>
+          </div>
+          <div class="chips" id="rkPresets"></div>
+          <div class="err" id="rkErr" hidden></div>
+        </div>
+      </div>
+
+      <div class="group">
         <h4>Gõ thử</h4>
         <input class="field" id="tryBox" placeholder="vd. tieengs Vieetj, dduwowngf, nguwoif">
       </div>
@@ -57,7 +78,10 @@
     <section class="page" id="page-games">
       <div class="group">
         <div class="list">
-          <label class="row"><div class="t">Tự tắt khi toàn màn hình<small>Game, video, trình chiếu toàn màn hình</small></div><span class="sw"><input type="checkbox" data-cfg="auto_off_fullscreen"><span></span></span></label>
+          <div class="row"><div class="t">Trong game tự tắt tiếng Việt khi đang chơi<small>Đã nhận sẵn: Valorant, Liên Minh, CS2, Dota 2, Apex, Overwatch, PUBG, Rainbow Six, Call of Duty, Đột Kích, Roblox, Genshin và mọi game Unreal Engine</small></div></div>
+          <label class="row"><div class="t">Enter để chat có dấu<small>Enter mở chat → tiếng Việt; Enter gửi hoặc Esc → tắt. Phím chuyển cũng bật/tắt được</small></div><span class="sw"><input type="checkbox" data-cfg="game_chat_enter"><span></span></span></label>
+          <label class="row"><div class="t">Gỡ hẳn khỏi bàn phím khi chơi<small>Không đụng anti-cheat chút nào, nhưng không chat có dấu được</small></div><span class="sw"><input type="checkbox" data-cfg="unhook_in_game"><span></span></span></label>
+          <label class="row"><div class="t">Tự tắt khi toàn màn hình<small>Game toàn màn hình hoặc không viền, video, trình chiếu</small></div><span class="sw"><input type="checkbox" data-cfg="auto_off_fullscreen"><span></span></span></label>
           <label class="row"><div class="t">Giữ phím thì không thêm dấu<small>Giữ W để chạy không thành ư</small></div><span class="sw"><input type="checkbox" data-cfg="pass_held_keys"><span></span></span></label>
         </div>
       </div>
@@ -66,7 +90,7 @@
         <h4 id="gameTitle">Luôn tắt trong các ứng dụng</h4>
         <div class="list">
           <div class="row">
-            <input class="field mono" id="gameInput" placeholder="tên exe, vd. valorant.exe">
+            <input class="field mono" id="gameInput" placeholder="tên exe của game, vd. eldenring.exe">
             <button class="btn primary" id="gameAdd">Thêm</button>
           </div>
           <div class="row" id="lastRow" hidden>
@@ -98,6 +122,9 @@
           <div class="err" id="mErr" hidden></div>
           <div id="mList"></div>
         </div>
+        <div class="list" style="margin-top:8px">
+          <label class="row"><div class="t">Gõ tắt cả khi đang gõ tiếng Anh</div><span class="sw"><input type="checkbox" data-cfg="macro_when_off"><span></span></span></label>
+        </div>
         <p class="hint">Gõ khoá rồi nhấn Space. Khoá chỉ gồm chữ a–z.</p>
       </div>
     </section>
@@ -105,18 +132,41 @@
     <!-- Khác -->
     <section class="page" id="page-other">
       <div class="group">
+        <h4>Cập nhật</h4>
         <div class="list">
-          <label class="row"><div class="t">Khởi động cùng Windows</div><span class="sw"><input type="checkbox" id="autostart"><span></span></span></label>
+          <div class="row">
+            <div class="t">MingKey <span id="curVer">—</span><small id="updText">Chưa kiểm tra</small></div>
+            <button class="btn" id="updCheck">Kiểm tra</button>
+          </div>
+          <div class="row" id="updRow" hidden>
+            <div class="t">Có bản mới <b id="newVer"></b><small id="updNotes"></small></div>
+            <button class="btn primary" id="updInstall">Cập nhật ngay</button>
+          </div>
+          <div class="row" id="updProgRow" hidden>
+            <div class="t"><span id="updProgText">Đang tải…</span><div class="bar"><i id="updBar"></i></div></div>
+          </div>
+          <label class="row"><div class="t">Tự cập nhật<small>Có bản mới thì tự tải, cài và mở lại MingKey</small></div><span class="sw"><input type="checkbox" data-cfg="auto_update"><span></span></span></label>
+        </div>
+      </div>
+      <div class="group">
+        <div class="list">
+          <label class="row"><div class="t">Khởi động cùng Windows<small>Chạy ẩn dưới khay khi mở máy</small></div><span class="sw"><input type="checkbox" id="autostart"><span></span></span></label>
+          <label class="row"><div class="t">Luôn chạy bằng quyền admin<small>Để gõ được trong game và ứng dụng chạy bằng quyền admin. Khởi động cùng Windows sẽ không hỏi lại mỗi lần mở máy</small></div><span class="sw"><input type="checkbox" id="runAdmin"><span></span></span></label>
+          <div class="row"><div class="t"><span id="adminText">Đang chạy bằng quyền thường</span></div><button class="btn" id="relaunchAdmin">Chạy lại bằng quyền admin</button></div>
+          <label class="row"><div class="t">Mở cửa sổ này khi khởi động<small>Cả khi chạy cùng Windows</small></div><span class="sw"><input type="checkbox" data-cfg="show_on_start"><span></span></span></label>
+          <label class="row"><div class="t">Âm thanh khi chuyển Anh/Việt<small>Tiếng cao: tiếng Việt, tiếng thấp: tiếng Anh</small></div><span class="sw"><input type="checkbox" data-cfg="sound"><span></span></span></label>
+          <div class="row"><div class="t">Giao diện</div><select class="field sel" id="theme"><option value="system">Theo Windows</option><option value="light">Sáng</option><option value="dark">Tối</option></select></div>
           <label class="row"><div class="t">Đóng cửa sổ thì thu xuống khay<small>Bộ gõ vẫn chạy, bấm icon V/E để mở lại</small></div><span class="sw"><input type="checkbox" data-cfg="close_to_tray"><span></span></span></label>
         </div>
       </div>
       <div class="group">
         <div class="list">
           <div class="row"><div class="t">File cấu hình<small class="mono" id="cfgPath"></small></div><button class="btn" id="openFolder">Mở</button></div>
+          <div class="row"><div class="t">Quên Anh/Việt đã nhớ của các ứng dụng</div><button class="btn" id="clearModes">Quên</button></div>
           <div class="row"><div class="t">Khôi phục mặc định</div><button class="btn danger" id="resetAll">Khôi phục</button></div>
         </div>
       </div>
-      <p class="hint">MingKey 0.1 · <a href="https://ming-dev.id.vn/" target="_blank" style="color:inherit">ming-dev.id.vn</a></p>
+      <p class="hint"><a href="https://ming-dev.id.vn/" target="_blank" style="color:inherit">ming-dev.id.vn</a></p>
     </section>
   </main>
 

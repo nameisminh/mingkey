@@ -9,10 +9,12 @@ compile_error!("MingKey hiện chỉ hỗ trợ Windows.");
 mod autostart;
 mod commands;
 mod config;
+mod elevate;
 mod foreground;
 mod hook;
 mod hotkey;
 mod tray;
+mod updater;
 
 use std::sync::Mutex;
 use std::sync::mpsc;
@@ -24,29 +26,48 @@ use config::AppConfig;
 
 /// Chỉ cho chạy một MingKey: hai hook cùng lúc sẽ thêm dấu hai lần.
 fn already_running() -> bool {
-    use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+    use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError};
     use windows::Win32::System::Threading::CreateMutexW;
     use windows::core::w;
     unsafe {
+        let Ok(h) = CreateMutexW(None, true, w!("Local\\MingKey.SingleInstance")) else { return false };
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            let _ = CloseHandle(h); // không giữ mutex của bản kia
+            return true;
+        }
         // Handle cố ý không đóng: giữ suốt vòng đời tiến trình.
-        let _ = CreateMutexW(None, true, w!("Local\\MingKey.SingleInstance"));
-        GetLastError() == ERROR_ALREADY_EXISTS
+        false
     }
 }
 
 fn main() {
-    if already_running() {
-        eprintln!("MingKey đang chạy rồi (xem icon ở khay hệ thống).");
-        return;
+    let args: Vec<String> = std::env::args().collect();
+    let start_in_tray = args.iter().any(|a| a == "--tray");
+    // Vừa được chạy lại (vd. để lấy quyền admin): chờ bản cũ thoát hẳn.
+    let restarted = args.iter().any(|a| a == elevate::RESTART_FLAG);
+    let mut tries = if restarted { 50 } else { 1 };
+    while already_running() {
+        tries -= 1;
+        if tries == 0 {
+            eprintln!("MingKey đang chạy rồi (xem icon ở khay hệ thống).");
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
     }
 
     let cfg = AppConfig::load();
-    let start_in_tray = std::env::args().any(|a| a == "--tray");
+    // Luôn chạy bằng quyền admin: xin quyền rồi để bản mới chạy thay.
+    // Người dùng bấm "Không" ở hộp thoại UAC thì cứ chạy quyền thường.
+    if cfg.run_as_admin && !elevate::is_elevated() && elevate::relaunch_as_admin(start_in_tray).is_ok() {
+        return;
+    }
 
+    let show_window = !start_in_tray || cfg.show_on_start;
     let (tx, rx) = mpsc::channel();
     hook::start(cfg.clone(), tx);
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState { cfg: Mutex::new(cfg) })
         .invoke_handler(tauri::generate_handler![
             commands::get_config,
@@ -58,12 +79,20 @@ fn main() {
             commands::list_apps,
             commands::get_autostart,
             commands::set_autostart,
+            commands::is_elevated,
+            commands::set_run_as_admin,
+            commands::relaunch_as_admin,
+            commands::clear_app_modes,
             commands::open_config_folder,
             commands::config_path,
+            commands::app_version,
+            commands::check_update,
+            commands::install_update,
         ])
         .setup(move |app| {
             tray::create(app.handle())?;
-            if !start_in_tray {
+            updater::spawn_auto_check(app.handle().clone());
+            if show_window {
                 tray::show_main(app.handle());
             }
             // Chuyển thông báo trạng thái từ luồng hook sang giao diện và icon khay.

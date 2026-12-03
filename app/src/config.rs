@@ -13,16 +13,48 @@ pub struct AppConfig {
     pub new_tone_style: bool,
     /// `w` đứng một mình → `ư`.
     pub w_standalone: bool,
+    /// Kiểm tra chính tả: từ không phải tiếng Việt thì thôi bỏ dấu.
+    pub spell_check: bool,
+    /// Gõ xong một từ sai chính tả thì trả lại đúng phím đã gõ ("windows" không thành "ưindows").
+    pub auto_restore: bool,
+    /// Tự viết hoa chữ đầu câu (sau . ! ? và dấu cách).
+    pub cap_sentence: bool,
+    /// Tự viết hoa chữ đầu dòng (sau Enter).
+    pub cap_newline: bool,
+    /// Sửa lỗi gõ sai chữ ở ô có gợi ý tự động (Excel, trình duyệt, Outlook, LibreOffice, WPS).
+    pub fix_autocomplete: bool,
     /// Tự tắt khi có ứng dụng toàn màn hình (game D3D, chế độ "Busy").
     pub auto_off_fullscreen: bool,
     /// Giữ phím (auto-repeat) thì không xử lý dấu, coi như đang chơi game.
     pub pass_held_keys: bool,
+    /// Trong game: Enter mở chat thì bật tiếng Việt, Enter gửi / Esc thì tắt.
+    pub game_chat_enter: bool,
+    /// Trong game: gỡ hẳn hook bàn phím (an toàn tuyệt đối với anti-cheat, nhưng không chat có dấu được).
+    pub unhook_in_game: bool,
+    /// Nhớ Anh/Việt riêng cho từng ứng dụng, chuyển sang ứng dụng nào thì tự về chế độ đã dùng ở đó.
+    pub remember_per_app: bool,
+    /// Phím phục hồi từ đang gõ về đúng các phím đã bấm ("" = tắt), vd. "Ctrl+Space".
+    pub restore_key: String,
+    /// Tự tắt tiếng Việt khi bàn phím của cửa sổ không phải tiếng Anh (vd. đang dùng bộ gõ Nhật, Trung).
+    pub off_non_us_layout: bool,
+    /// Gõ tắt cả khi đang tắt tiếng Việt.
+    pub macro_when_off: bool,
+    /// Phát tiếng khi chuyển Anh/Việt.
+    pub sound: bool,
+    /// Mở cửa sổ cài đặt cả khi khởi động cùng Windows.
+    pub show_on_start: bool,
+    /// Giao diện: "system", "light" hoặc "dark".
+    pub theme: String,
     /// Tên file exe (không phân biệt hoa thường) luôn tắt tiếng Việt.
     pub games: Vec<String>,
     /// Gõ tắt: khoá (chữ cái) → nội dung, kích hoạt bằng dấu cách.
     pub macros: BTreeMap<String, String>,
     /// Đóng cửa sổ thì thu xuống khay hệ thống thay vì thoát.
     pub close_to_tray: bool,
+    /// Luôn chạy bằng quyền admin (để gõ được trong game / ứng dụng chạy bằng quyền admin).
+    pub run_as_admin: bool,
+    /// Có bản mới thì tự tải và cài (luôn kiểm tra, tắt cái này thì chỉ báo).
+    pub auto_update: bool,
 }
 
 impl Default for AppConfig {
@@ -32,15 +64,30 @@ impl Default for AppConfig {
             toggle_key: "Alt+Z".into(),
             new_tone_style: true,
             w_standalone: true,
+            spell_check: true,
+            auto_restore: true,
+            cap_sentence: true,
+            cap_newline: true,
+            fix_autocomplete: true,
             auto_off_fullscreen: true,
             pass_held_keys: true,
-            games: ["valorant.exe", "cs2.exe", "leagueoflegends.exe", "league of legends.exe", "minecraft.exe", "javaw.exe", "genshinimpact.exe", "dota2.exe"]
-                .map(String::from)
-                .to_vec(),
+            game_chat_enter: true,
+            unhook_in_game: false,
+            remember_per_app: false,
+            restore_key: String::new(),
+            off_non_us_layout: true,
+            macro_when_off: false,
+            sound: false,
+            show_on_start: false,
+            theme: "system".into(),
+            // Game phổ biến đã có sẵn trong BUILTIN_GAMES; đây là danh sách người dùng tự thêm.
+            games: vec!["javaw.exe".into()],
             macros: [("vn", "Việt Nam"), ("ko", "không"), ("dc", "được")]
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .into(),
             close_to_tray: true,
+            run_as_admin: false,
+            auto_update: true,
         }
     }
 }
@@ -79,7 +126,16 @@ impl AppConfig {
 
     /// Kiểm tra trước khi lưu từ giao diện.
     pub fn validate(&self) -> Result<(), String> {
-        self.toggle_key.parse::<crate::hotkey::Hotkey>().map_err(|e| e.to_string())?;
+        let toggle = self.toggle_key.parse::<crate::hotkey::Hotkey>().map_err(|e| e.to_string())?;
+        if let Some(restore) = self.restore_hotkey() {
+            let restore = restore.map_err(|e| format!("Phím phục hồi từ: {e}"))?;
+            if restore == toggle {
+                return Err("Phím phục hồi từ trùng với phím chuyển Anh/Việt".into());
+            }
+        }
+        if !["system", "light", "dark"].contains(&self.theme.as_str()) {
+            return Err(format!("Giao diện \"{}\" không hợp lệ", self.theme));
+        }
         for key in self.macros.keys() {
             if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphabetic()) {
                 return Err(format!("Khoá gõ tắt \"{key}\" chỉ được chứa chữ cái a–z"));
@@ -92,8 +148,18 @@ impl AppConfig {
         mingkey_engine::Config {
             new_tone_style: self.new_tone_style,
             w_standalone: self.w_standalone,
+            spell_check: self.spell_check,
+            auto_restore: self.auto_restore,
+            cap_sentence: self.cap_sentence,
+            cap_newline: self.cap_newline,
             macros: self.macros.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
         }
+    }
+
+    /// Phím phục hồi từ, `None` nếu tắt.
+    pub fn restore_hotkey(&self) -> Option<Result<crate::hotkey::Hotkey, crate::hotkey::ParseError>> {
+        let s = self.restore_key.trim();
+        (!s.is_empty()).then(|| s.parse())
     }
 
     /// Phím chuyển đã đọc từ `toggle_key`; sai cú pháp thì báo và dùng Alt+Z.
@@ -104,14 +170,126 @@ impl AppConfig {
         })
     }
 
+    /// Ứng dụng luôn tắt tiếng Việt: game có sẵn, game người dùng thêm,
+    /// và mọi bản build game Unreal Engine (`*-Win64-Shipping.exe`).
     pub fn is_game(&self, exe: &str) -> bool {
-        self.games.iter().any(|g| g.eq_ignore_ascii_case(exe))
+        let lower = exe.to_ascii_lowercase();
+        BUILTIN_GAMES.contains(&lower.as_str())
+            || lower.ends_with("-win64-shipping.exe")
+            || self.games.iter().any(|g| g.eq_ignore_ascii_case(exe))
     }
 }
+
+/// Chế độ Anh/Việt đã dùng ở từng ứng dụng (tên exe viết thường → bật tiếng Việt).
+/// Lưu riêng ở `apps.toml` để không đụng tới file cấu hình mà giao diện đang sửa.
+#[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
+pub struct AppModes {
+    #[serde(default)]
+    pub apps: BTreeMap<String, bool>,
+}
+
+impl AppModes {
+    pub fn path() -> PathBuf {
+        AppConfig::path().with_file_name("apps.toml")
+    }
+
+    pub fn load() -> Self {
+        std::fs::read_to_string(Self::path()).ok().and_then(|s| toml::from_str(&s).ok()).unwrap_or_default()
+    }
+
+    pub fn save(&self) {
+        if let Ok(s) = toml::to_string_pretty(self) {
+            let _ = std::fs::write(Self::path(), s);
+        }
+    }
+
+    pub fn get(&self, exe: &str) -> Option<bool> {
+        self.apps.get(&exe.to_ascii_lowercase()).copied()
+    }
+
+    /// Ghi nhận; trả về `true` nếu có thay đổi.
+    pub fn set(&mut self, exe: &str, vietnamese: bool) -> bool {
+        self.apps.insert(exe.to_ascii_lowercase(), vietnamese) != Some(vietnamese)
+    }
+}
+
+/// Ứng dụng có ô gợi ý tự động điền sẵn và bôi đen phần gợi ý (viết thường).
+pub const AUTOCOMPLETE_APPS: &[&str] = &[
+    // Bảng tính
+    "excel.exe",
+    "et.exe",       // WPS Spreadsheets
+    "soffice.bin",  // LibreOffice (Calc, Writer)
+    "scalc.exe",
+    // Thư
+    "outlook.exe",
+    "olk.exe", // Outlook mới
+    // Trình duyệt: thanh địa chỉ, Google Sheets / Docs, Office trên web
+    "chrome.exe",
+    "msedge.exe",
+    "firefox.exe",
+    "brave.exe",
+    "opera.exe",
+    "vivaldi.exe",
+    "browser.exe", // Cốc Cốc
+    "arc.exe",
+];
+
+impl AppConfig {
+    pub fn has_autocomplete(&self, exe: &str) -> bool {
+        AUTOCOMPLETE_APPS.contains(&exe.to_ascii_lowercase().as_str())
+    }
+}
+
+/// Tên tiến trình *của chính cửa sổ game* (không phải launcher), viết thường.
+/// Launcher và client sảnh chờ (Riot Client, LeagueClientUx.exe...) không có ở đây,
+/// nên vẫn chat tiếng Việt được ở sảnh.
+pub const BUILTIN_GAMES: &[&str] = &[
+    "valorant-win64-shipping.exe", // Valorant
+    "league of legends.exe",       // Liên Minh Huyền Thoại, Đấu Trường Chân Lý (trong trận)
+    "cs2.exe",
+    "csgo.exe",
+    "dota2.exe",
+    "r5apex.exe", // Apex Legends
+    "r5apex_dx12.exe",
+    "overwatch.exe",
+    "tslgame.exe", // PUBG
+    "rainbowsix.exe",
+    "rainbowsix_vulkan.exe",
+    "cod.exe", // Call of Duty / Warzone
+    "crossfire.exe",
+    "escapefromtarkov.exe",
+    "rustclient.exe",
+    "project8.exe", // Deadlock
+    "robloxplayerbeta.exe",
+    "minecraft.windows.exe",
+    "genshinimpact.exe",
+    "starrail.exe",
+    "zenlesszonezero.exe",
+];
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detects_games() {
+        let cfg = AppConfig::default();
+        for exe in ["VALORANT-Win64-Shipping.exe", "League of Legends.exe", "cs2.exe", "FortniteClient-Win64-Shipping.exe", "javaw.exe"] {
+            assert!(cfg.is_game(exe), "{exe}");
+        }
+        for exe in ["LeagueClientUx.exe", "RiotClientServices.exe", "chrome.exe", "Code.exe"] {
+            assert!(!cfg.is_game(exe), "{exe}");
+        }
+    }
+
+    #[test]
+    fn detects_autocomplete_apps() {
+        let cfg = AppConfig::default();
+        assert!(cfg.has_autocomplete("EXCEL.EXE"));
+        assert!(cfg.has_autocomplete("chrome.exe"));
+        assert!(!cfg.has_autocomplete("WINWORD.EXE"));
+        assert!(!cfg.has_autocomplete("notepad.exe"));
+    }
 
     #[test]
     fn default_roundtrips_and_validates() {
@@ -126,6 +304,28 @@ mod tests {
         let cfg: AppConfig = toml::from_str("vietnamese = false\ngames = [\"a.exe\"]").unwrap();
         assert!(!cfg.vietnamese);
         assert_eq!(cfg.toggle_key, "Alt+Z");
+    }
+
+    #[test]
+    fn validates_restore_key() {
+        let mut cfg = AppConfig::default();
+        cfg.restore_key = "Ctrl+Space".into();
+        cfg.validate().unwrap();
+        cfg.restore_key = cfg.toggle_key.clone();
+        assert!(cfg.validate().is_err());
+        cfg.restore_key = "Ctrl+Banana".into();
+        assert!(cfg.validate().is_err());
+        cfg.restore_key = "  ".into();
+        cfg.validate().unwrap();
+    }
+
+    #[test]
+    fn app_modes_ignore_case() {
+        let mut m = AppModes::default();
+        assert!(m.set("Code.exe", false));
+        assert!(!m.set("code.EXE", false));
+        assert_eq!(m.get("CODE.exe"), Some(false));
+        assert_eq!(m.get("zalo.exe"), None);
     }
 
     #[test]

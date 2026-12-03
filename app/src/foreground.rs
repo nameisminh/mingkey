@@ -10,6 +10,19 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
 use windows::core::PWSTR;
 
+/// Bàn phím của cửa sổ đang là ngôn ngữ khác tiếng Anh (bộ gõ Nhật, Trung, Hàn,
+/// bàn phím tiếng Việt của Microsoft...). Không biết thì coi như tiếng Anh.
+pub fn non_english_layout(hwnd: HWND) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayout;
+    let tid = unsafe { GetWindowThreadProcessId(hwnd, None) };
+    if tid == 0 {
+        return false;
+    }
+    let lang = unsafe { GetKeyboardLayout(tid) }.0 as usize & 0xFFFF;
+    const LANG_ENGLISH: usize = 0x09;
+    lang != 0 && lang & 0x3FF != LANG_ENGLISH
+}
+
 /// Tên file exe của cửa sổ, ví dụ "notepad.exe".
 pub fn process_name(hwnd: HWND) -> Option<String> {
     let mut pid = 0u32;
@@ -36,6 +49,43 @@ pub fn fullscreen_app_running() -> bool {
         Ok(s) => s == QUNS_RUNNING_D3D_FULL_SCREEN || s == QUNS_BUSY,
         Err(_) => false,
     }
+}
+
+/// Cửa sổ phủ kín màn hình và không có thanh tiêu đề: kiểu "Borderless / Windowed fullscreen"
+/// mà Valorant, Liên Minh và phần lớn game FPS dùng (Windows không báo đây là toàn màn hình).
+/// Cửa sổ phóng to bình thường vẫn có thanh tiêu đề nên không bị tính.
+pub fn borderless_fullscreen(hwnd: HWND) -> bool {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GWL_STYLE, GetClassNameW, GetShellWindow, GetWindowLongW, GetWindowRect, WS_CAPTION,
+    };
+
+    if hwnd.0.is_null() || hwnd == unsafe { GetShellWindow() } {
+        return false;
+    }
+    // Màn hình nền và thanh tác vụ.
+    let mut buf = [0u16; 64];
+    let n = unsafe { GetClassNameW(hwnd, &mut buf) } as usize;
+    let class = String::from_utf16_lossy(&buf[..n]);
+    if matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
+        return false;
+    }
+    let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32;
+    if style & WS_CAPTION.0 == WS_CAPTION.0 {
+        return false;
+    }
+    let mut r = RECT::default();
+    if unsafe { GetWindowRect(hwnd, &mut r) }.is_err() {
+        return false;
+    }
+    let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let mon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+    if !unsafe { GetMonitorInfoW(mon, &mut mi) }.as_bool() {
+        return false;
+    }
+    let m = mi.rcMonitor;
+    r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom
 }
 
 /// Một ứng dụng đang có cửa sổ hiện trên màn hình.

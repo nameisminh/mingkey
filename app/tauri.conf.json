@@ -1,7 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "MingKey",
-  "version": "0.1.0",
   "identifier": "vn.id.ming-dev.mingkey",
   "build": {
     "frontendDist": "ui"
@@ -40,6 +39,18 @@
         "installerIcon": "icons/icon.ico",
         "languages": ["Vietnamese"],
         "startMenuFolder": "MingKey"
+      }
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQ2ODAxQTY4NkM1REVEOEEKUldTSzdWMXNhQnFBMWtwU1cvZks5TTRPRTY3MXpNaEFyakxBYVJYeWZMRXpwaGRKUDhIVzRLKzAK",
+      "endpoints": [
+        "https://github.com/nameisminh/mingkey/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
       }
     }
   }
