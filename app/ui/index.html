@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="vi" data-theme="dark" data-accent="reu">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MingKey</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600;700&display=swap">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="bgfx"></div>
+
+  <!-- Bộ icon dùng chung -->
+  <svg width="0" height="0" style="position:absolute">
+    <defs>
+      <symbol id="i-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></symbol>
+      <symbol id="i-type" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7V4h16v3M9 20h6M12 4v16"/></symbol>
+      <symbol id="i-key" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></symbol>
+      <symbol id="i-game" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 11h4M8 9v4M15 12h.01M18 10h.01"/><path d="M17.3 5H6.7a4 4 0 0 0-3.9 3.2l-1 5.3A3 3 0 0 0 4.7 17c.8 0 1.6-.4 2.1-1l1.4-1.6a2 2 0 0 1 1.5-.7h4.6a2 2 0 0 1 1.5.7L17.2 16c.5.6 1.3 1 2.1 1a3 3 0 0 0 2.9-3.5l-1-5.3A4 4 0 0 0 17.3 5z"/></symbol>
+      <symbol id="i-bolt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></symbol>
+      <symbol id="i-tool" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0 5 5L21 13l-8 8-3-3 8-8M9.3 17.7 3 11.4l2-2 1.3 1.3L9 8 7.7 6.7l2-2 6.3 6.3"/></symbol>
+      <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 14.8A9 9 0 1 1 9.2 3.5a7.2 7.2 0 0 0 11.3 11.3z"/></symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+      <symbol id="i-motion" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h3l2-5 4 10 2-5h3"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="i-rec" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="6"/></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8M21 3v5h-5"/></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+      <symbol id="i-power" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v9M6.3 6.3a8 8 0 1 0 11.4 0"/></symbol>
+      <symbol id="i-tray" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13h5l1.5 3h5L16 13h5M5.5 5h13L21 13v6H3v-6z"/></symbol>
+      <symbol id="i-swap" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/></symbol>
+      <symbol id="i-hold" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M12 9v6M9 12l3 3 3-3"/></symbol>
+      <symbol id="i-w" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 3 12 5-9 5 9 3-12"/></symbol>
+      <symbol id="i-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 20 12 6l6 14M8.5 14h7M10 3l2-1 2 1"/></symbol>
+      <symbol id="i-screen" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
+      <symbol id="i-reset" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></symbol>
+      <symbol id="i-link" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></symbol>
+    </defs>
+  </svg>
+
+  <header class="bar">
+    <div class="bar-top">
+      <div class="brand"><span class="logo">M</span>MingKey <small id="version">v0.1</small></div>
+      <div class="spacer"></div>
+      <span class="status-pill" id="statusPill"><i></i><span id="statusText">đang tải…</span></span>
+      <div class="tools">
+        <button class="ib" id="motionBtn" title="Tắt hoặc bật hiệu ứng chuyển động"><svg><use href="#i-motion"/></svg></button>
+        <div class="dots" id="accentDots" title="Đổi màu nhấn"></div>
+        <button class="ib" id="themeBtn" title="Sáng / tối (phím T)"><svg><use href="#i-moon"/></svg></button>
+        <div class="lang" id="langToggle" title="Chuyển Anh / Việt"><span data-v="1">VI</span><span data-v="0">EN</span></div>
+      </div>
+    </div>
+    <nav class="tabs" id="tabs">
+      <button data-page="home" class="on"><svg><use href="#i-home"/></svg>Tổng quan</button>
+      <button data-page="typing"><svg><use href="#i-type"/></svg>Kiểu gõ</button>
+      <button data-page="hotkey"><svg><use href="#i-key"/></svg>Phím chuyển</button>
+      <button data-page="games"><svg><use href="#i-game"/></svg>Chơi game</button>
+      <button data-page="macros"><svg><use href="#i-bolt"/></svg>Gõ tắt</button>
+      <button data-page="tools"><svg><use href="#i-tool"/></svg>Công cụ</button>
+      <button data-page="about"><svg><use href="#i-info"/></svg>Giới thiệu</button>
+    </nav>
+  </header>
+
+  <main id="main">
+    <!-- Tổng quan -->
+    <section class="page on" id="page-home">
+      <div class="hero">
+        <span class="c3"></span><span class="c4"></span>
+        <div class="label">Bây giờ bạn đang gõ</div>
+        <div class="big grad" id="bigMode">Tiếng Việt</div>
+        <div class="meta">
+          <span id="metaApp">app: —</span>
+          <span class="meter"><i id="meter"></i></span>
+          <span class="kbd" id="metaKey"></span>
+        </div>
+        <div class="acts">
+          <button class="btn" id="bigToggle"><svg><use href="#i-swap"/></svg><span>Chuyển sang English</span></button>
+          <button class="btn line" data-goto="hotkey"><svg><use href="#i-key"/></svg>Đổi phím chuyển</button>
+        </div>
+      </div>
+
+      <div class="grid g2">
+        <div class="card term">
+          <div class="tbar"><i></i><i></i><i></i><span>ming@mingkey ~ gõ thử</span></div>
+          <div class="tbody">
+            <div><span class="prompt">$</span> cat telex.txt</div>
+            <div><span class="k">dấu:</span>s sắc · f huyền · r hỏi · x ngã · j nặng · z xoá</div>
+            <div><span class="k">chữ:</span>aa â · aw ă · ee ê · oo ô · ow ơ · uw ư · dd đ</div>
+            <div><span class="k">ví dụ:</span>Tieengs Vieetj → Tiếng Việt</div>
+          </div>
+          <textarea id="tryBox" placeholder="Gõ thử ở đây… (vd. Xin chaof, mingf laf Ming)"></textarea>
+        </div>
+        <div class="grid">
+          <div class="card row">
+            <span class="ic"><svg><use href="#i-game"/></svg></span>
+            <div class="txt"><h3>Chế độ chơi game</h3><p id="gameSummary">Tự tắt khi chơi game</p></div>
+            <button class="btn line sm" data-goto="games">Xem</button>
+          </div>
+          <div class="card row">
+            <span class="ic"><svg><use href="#i-bolt"/></svg></span>
+            <div class="txt"><h3>Gõ tắt</h3><p id="macroSummary">—</p></div>
+            <button class="btn line sm" data-goto="macros">Sửa</button>
+          </div>
+          <div class="card row">
+            <span class="ic"><svg><use href="#i-power"/></svg></span>
+            <div class="txt"><h3>Khởi động cùng Windows</h3><p>Chạy ẩn dưới khay hệ thống khi mở máy</p></div>
+            <label class="sw"><input type="checkbox" id="autostart2"><span></span></label>
+          </div>
+        </div>
+      </div>
+
+      <div class="marquee" aria-hidden="true"><div id="marquee"></div></div>
+    </section>
+
+    <!-- Kiểu gõ -->
+    <section class="page" id="page-typing">
+      <div class="eyebrow">Kiểu gõ</div>
+      <h2>Gõ <span class="grad">theo cách của bạn</span></h2>
+      <p class="lead">Mọi thay đổi được lưu và áp dụng ngay, không cần khởi động lại.</p>
+      <div class="grid g2">
+        <div class="card row">
+          <span class="ic"><svg><use href="#i-type"/></svg></span>
+          <div class="txt"><h3>Kiểu gõ</h3><p>Telex, gõ dấu ở cuối từ được (tieengs → tiếng)</p></div>
+          <div class="chips"><span class="chip pick on">Telex</span><span class="chip" title="Sắp có" style="opacity:.5">VNI</span></div>
+        </div>
+        <div class="card row">
+          <span class="ic"><svg><use href="#i-mark"/></svg></span>
+          <div class="txt"><h3>Đặt dấu kiểu mới</h3><p id="toneDemo">hoà · thuỷ · khoẻ</p></div>
+          <label class="sw"><input type="checkbox" data-cfg="new_tone_style"><span></span></label>
+        </div>
+        <div class="card row">
+          <span class="ic"><svg><use href="#i-w"/></svg></span>
+          <div class="txt"><h3>Gõ w ra ư</h3><p>Gõ <b class="mono">w</b> khi chưa có nguyên âm thì ra <b>ư</b> (wf → ừ). Tắt nếu hay gõ chữ w.</p></div>
+          <label class="sw"><input type="checkbox" data-cfg="w_standalone"><span></span></label>
+        </div>
+        <div class="card row">
+          <span class="ic"><svg><use href="#i-hold"/></svg></span>
+          <div class="txt"><h3>Giữ phím thì không thêm dấu</h3><p>Giữ W để chạy trong game sẽ không biến thành ư</p></div>
+          <label class="sw"><input type="checkbox" data-cfg="pass_held_keys"><span></span></label>
+        </div>
+        <div class="card row">
+          <span class="ic"><svg><use href="#i-power"/></svg></span>
+          <div class="txt"><h3>Bật tiếng Việt khi mở</h3><p>Trạng thái lúc MingKey vừa khởi động</p></div>
+          <label class="sw"><input type="checkbox" data-cfg="vietnamese"><span></span></label>
+        </div>
+      </div>
+    </section>
+
+    <!-- Phím chuyển -->
+    <section class="page" id="page-hotkey">
+      <div class="eyebrow">Phím chuyển</div>
+      <h2>Chuyển <span class="grad">Anh ⇄ Việt</span></h2>
+      <p class="lead">Bấm “Ghi phím mới” rồi nhấn tổ hợp bạn muốn. Kiểu chỉ phím bổ trợ như <span class="mono">Ctrl+Shift</span> sẽ chuyển khi bạn <b>nhả</b> phím, giống UniKey/EVKey.</p>
+      <div class="card keycap-wrap" id="keycapCard">
+        <div class="keycaps" id="keycaps"></div>
+        <div class="row" style="gap:.6rem">
+          <button class="btn" id="recordBtn"><svg><use href="#i-rec"/></svg><span>Ghi phím mới</span></button>
+          <button class="btn line" id="cancelRecord" hidden>Huỷ (Esc)</button>
+        </div>
+        <div class="err-text" id="hotkeyErr"></div>
+      </div>
+      <div class="grid g2" style="margin-top:.9rem">
+        <div class="card">
+          <h3>Chọn nhanh</h3>
+          <div class="chips" id="presets" style="margin-top:.7rem"></div>
+        </div>
+        <div class="card">
+          <h3>Tự gõ</h3>
+          <div class="row" style="margin-top:.7rem;gap:.5rem">
+            <input class="field mono" id="hotkeyInput" placeholder="vd. Ctrl+Alt+V">
+            <button class="btn line" id="hotkeyApply">Dùng</button>
+          </div>
+          <div class="hint">Phím bổ trợ: Ctrl, Alt, Shift, Win · Phím chính: A–Z, 0–9, Space, F1–F24, `, CapsLock</div>
+        </div>
+      </div>
+      <p class="hint" style="margin-top:1rem">Tránh <span class="mono">Alt+Shift</span> và <span class="mono">Win+Space</span>: trùng phím đổi bàn phím của Windows.</p>
+    </section>
+
+    <!-- Chơi game -->
+    <section class="page" id="page-games">
+      <div class="eyebrow">Chơi game</div>
+      <h2>Không còn <span class="grad">W thành ư</span></h2>
+      <p class="lead">MingKey tự đứng yên khi bạn ở trong game: theo danh sách bên dưới, hoặc khi có ứng dụng chạy toàn màn hình.</p>
+      <div class="grid g2">
+        <div class="card row">
+          <span class="ic"><svg><use href="#i-screen"/></svg></span>
+          <div class="txt"><h3>Tự tắt khi toàn màn hình</h3><p>Game Direct3D, video hay trình chiếu toàn màn hình</p></div>
+          <label class="sw"><input type="checkbox" data-cfg="auto_off_fullscreen"><span></span></label>
+        </div>
+        <div class="card row">
+          <span class="ic"><svg><use href="#i-hold"/></svg></span>
+          <div class="txt"><h3>Giữ phím thì không thêm dấu</h3><p>Giữ WASD để di chuyển vẫn an toàn</p></div>
+          <label class="sw"><input type="checkbox" data-cfg="pass_held_keys"><span></span></label>
+        </div>
+      </div>
+      <div class="card" style="margin-top:.9rem">
+        <div class="row">
+          <div class="txt"><h3>Danh sách game</h3><p>MingKey tắt hẳn khi một trong các ứng dụng này đang được dùng</p></div>
+          <span class="sub" id="gameCount"></span>
+        </div>
+        <div class="chips" id="gameChips" style="margin:.9rem 0"></div>
+        <div class="row" style="gap:.5rem">
+          <input class="field mono" id="gameInput" placeholder="tên file exe, vd. valorant.exe">
+          <button class="btn line" id="gameAdd"><svg><use href="#i-plus"/></svg>Thêm</button>
+        </div>
+        <div class="row" style="gap:.5rem;margin-top:.8rem;flex-wrap:wrap" id="lastAppRow" hidden>
+          <span class="muted" style="font-size:.86rem">Ứng dụng vừa dùng:</span>
+          <span class="chip mono" id="lastApp"></span>
+          <button class="btn sm" id="lastAppAdd">Thêm vào danh sách</button>
+        </div>
+      </div>
+      <div class="card" style="margin-top:.9rem">
+        <div class="row">
+          <div class="txt"><h3>Chọn từ ứng dụng đang mở</h3><p>Mở game trước, rồi bấm làm mới</p></div>
+          <button class="btn line sm" id="appsRefresh"><svg><use href="#i-refresh"/></svg>Làm mới</button>
+        </div>
+        <div class="applist" id="appList"></div>
+      </div>
+    </section>
+
+    <!-- Gõ tắt -->
+    <section class="page" id="page-macros">
+      <div class="eyebrow">Gõ tắt</div>
+      <h2>Gõ ít, <span class="grad">ra nhiều</span></h2>
+      <p class="lead">Gõ khoá rồi nhấn <span class="kbd"><b>Space</b></span> để thay bằng nội dung. Khoá chỉ gồm chữ cái a–z, không phân biệt hoa thường.</p>
+      <div class="card">
+        <div class="row" style="gap:.5rem;flex-wrap:wrap">
+          <input class="field mono" id="macroKey" placeholder="khoá, vd. vn" style="max-width:200px">
+          <input class="field" id="macroText" placeholder="nội dung, vd. Việt Nam" style="flex:1;min-width:200px">
+          <button class="btn" id="macroAdd"><svg><use href="#i-plus"/></svg>Thêm</button>
+        </div>
+        <div class="err-text" id="macroErr"></div>
+        <input class="field" id="macroSearch" placeholder="Tìm…" style="margin:.3rem 0 .6rem">
+        <table class="table">
+          <thead><tr><th>Khoá</th><th>Nội dung</th><th></th></tr></thead>
+          <tbody id="macroRows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Công cụ -->
+    <section class="page" id="page-tools">
+      <div class="eyebrow">Công cụ</div>
+      <h2>Thêm <span class="grad">vài thứ tiện</span></h2>
+      <p class="lead">Chuyển cả đoạn văn gõ Telex không dấu sang tiếng Việt, và các tuỳ chọn của ứng dụng.</p>
+      <div class="card">
+        <h3>Chuyển đoạn Telex → tiếng Việt</h3>
+        <div class="grid g2" style="margin-top:.8rem">
+          <textarea class="field" id="convIn" rows="6" placeholder="Dán đoạn văn Telex, vd. Hoom nay trowif ddepj quas"></textarea>
+          <textarea class="field" id="convOut" rows="6" readonly placeholder="Kết quả hiện ở đây"></textarea>
+        </div>
+        <div class="row" style="justify-content:flex-end;margin-top:.7rem">
+          <button class="btn line sm" id="convCopy"><svg><use href="#i-copy"/></svg>Chép kết quả</button>
+        </div>
+      </div>
+      <div class="grid g2" style="margin-top:.9rem">
+        <div class="card row">
+          <span class="ic"><svg><use href="#i-power"/></svg></span>
+          <div class="txt"><h3>Khởi động cùng Windows</h3><p>Chạy ẩn dưới khay hệ thống</p></div>
+          <label class="sw"><input type="checkbox" id="autostart"><span></span></label>
+        </div>
+        <div class="card row">
+          <span class="ic"><svg><use href="#i-tray"/></svg></span>
+          <div class="txt"><h3>Đóng thì thu xuống khay</h3><p>Bấm × chỉ ẩn cửa sổ, bộ gõ vẫn chạy</p></div>
+          <label class="sw"><input type="checkbox" data-cfg="close_to_tray"><span></span></label>
+        </div>
+        <div class="card row">
+          <span class="ic"><svg><use href="#i-folder"/></svg></span>
+          <div class="txt"><h3>File cấu hình</h3><p class="mono" id="cfgPath" style="font-size:.74rem;word-break:break-all">—</p></div>
+          <button class="btn line sm" id="openFolder">Mở</button>
+        </div>
+        <div class="card row">
+          <span class="ic"><svg><use href="#i-reset"/></svg></span>
+          <div class="txt"><h3>Khôi phục mặc định</h3><p>Đưa mọi cài đặt về như lúc mới cài</p></div>
+          <button class="btn line sm danger" id="resetAll">Khôi phục</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Giới thiệu -->
+    <section class="page" id="page-about">
+      <div class="eyebrow">Giới thiệu</div>
+      <h2>Xin chào, <span class="grad">đây là MingKey.</span></h2>
+      <p class="lead">Bộ gõ tiếng Việt viết bằng Rust, nhẹ, và không làm phiền khi bạn chơi game.</p>
+      <div class="grid g3">
+        <div class="card"><span class="ic"><svg><use href="#i-game"/></svg></span><h3 style="margin-top:.7rem">Thân thiện với game</h3><p>Tự tắt theo danh sách game, khi toàn màn hình, và khi bạn giữ phím.</p></div>
+        <div class="card"><span class="ic"><svg><use href="#i-bolt"/></svg></span><h3 style="margin-top:.7rem">Nhẹ và nhanh</h3><p>Lõi xử lý thuần Rust, không phụ thuộc hệ điều hành, có test.</p></div>
+        <div class="card"><span class="ic"><svg><use href="#i-key"/></svg></span><h3 style="margin-top:.7rem">Tuỳ biến</h3><p>Phím chuyển tuỳ ý, gõ tắt, kiểu đặt dấu mới hoặc cũ.</p></div>
+      </div>
+      <div class="card term" style="margin-top:.9rem">
+        <div class="tbar"><i></i><i></i><i></i><span>ming@mingkey ~</span></div>
+        <div class="tbody">
+          <div><span class="prompt">$</span> mingkey --about</div>
+          <div><span class="k">tác giả:</span><a href="https://ming-dev.id.vn/" target="_blank">ming-dev.id.vn</a></div>
+          <div><span class="k">mã nguồn:</span><a href="https://github.com/nameisminh" target="_blank">github.com/nameisminh</a></div>
+          <div><span class="k">lõi:</span>Rust · Tauri · Win32 hook</div>
+          <div><span class="k">phím tắt:</span>T đổi sáng/tối · 1–7 chuyển trang</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast" id="toast"><i></i><span></span></div>
+  <script src="app.js"></script>
+</body>
+</html>

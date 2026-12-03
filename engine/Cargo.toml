@@ -1,0 +1,8 @@
+[package]
+name = "mingkey-engine"
+description = "Bộ xử lý gõ tiếng Việt (Telex) thuần Rust, không phụ thuộc hệ điều hành"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]

@@ -1,0 +1,24 @@
+[package]
+name = "mingkey"
+description = "Bộ gõ tiếng Việt cho Windows, tự tắt khi chơi game"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+mingkey-engine = { path = "../engine" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tauri = { version = "2.13.0", features = ["tray-icon", "image-png"] }
+toml = "1.2.3"
+
+[target."cfg(windows)".dependencies]
+windows = { version = "0.101.0", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_UI_Shell", "Win32_System_Registry", "Win32_Security"] }
+
+[build-dependencies]
+tauri-build = "2.8.0"
+
+[features]
+# Nhúng giao diện vào file exe (không cần tauri-cli hay dev server).
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
