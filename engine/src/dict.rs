@@ -253,6 +253,8 @@ pub(crate) fn correct(keys: &str) -> Option<&'static str> {
             }
             // Gõ lặp chữ (aa, ee, oo, dd là dấu; còn lại là gõ thừa).
             _ if skel.ends_with(c) => match c {
+                // Mũ gõ hai lần ("cheese") thì không rõ ý: không đoán.
+                'a' | 'e' | 'o' if hat => return None,
                 'a' | 'e' | 'o' => hat = true,
                 'd' => stroke = true,
                 _ => {}
@@ -275,6 +277,10 @@ pub(crate) fn correct(keys: &str) -> Option<&'static str> {
 pub struct Habits {
     words: HashMap<usize, u32>,
     pairs: HashMap<(usize, usize), u32>,
+    /// Từ tiếng Anh hay gõ (chỉ số trong từ điển tiếng Anh).
+    en: HashMap<usize, u32>,
+    /// Cặp từ tiếng Anh hay gõ liền nhau.
+    en_pairs: HashMap<(usize, usize), u32>,
     dirty: bool,
 }
 
@@ -290,6 +296,33 @@ impl Habits {
             *c = c.saturating_add(1);
         }
         self.dirty = true;
+    }
+
+    /// Ghi nhận vừa gõ xong từ tiếng Anh `word`. Từ ngoài từ điển bị bỏ qua.
+    pub fn learn_en(&mut self, prev: Option<&str>, word: &str) {
+        let Some(i) = crate::en::find(word) else { return };
+        let c = self.en.entry(i).or_default();
+        *c = c.saturating_add(1);
+        if let Some(p) = prev.and_then(crate::en::find) {
+            let c = self.en_pairs.entry((p, i)).or_default();
+            *c = c.saturating_add(1);
+        }
+        self.dirty = true;
+    }
+
+    /// Số lần đã gõ cặp từ tiếng Anh (p, i).
+    pub(crate) fn en_pair(&self, p: usize, i: usize) -> u32 {
+        self.en_pairs.get(&(p, i)).copied().unwrap_or(0)
+    }
+
+    /// Các từ tiếng Anh người dùng từng gõ sau từ thứ `p`.
+    pub(crate) fn en_followers(&self, p: usize) -> impl Iterator<Item = usize> + '_ {
+        self.en_pairs.keys().filter(move |k| k.0 == p).map(|k| k.1)
+    }
+
+    /// Số lần đã gõ từ tiếng Anh thứ `i`.
+    pub(crate) fn en_count(&self, i: usize) -> u32 {
+        self.en.get(&i).copied().unwrap_or(0)
     }
 
     /// Có thay đổi chưa lưu (và đánh dấu là đã lưu).
@@ -371,6 +404,13 @@ impl Habits {
         for (&(a, b), &c) in &self.pairs {
             s.push_str(&format!("p {} {} {c}\n", lx.entries[a].text, lx.entries[b].text));
         }
+        let en = crate::en::lexicon();
+        for (&i, &c) in &self.en {
+            s.push_str(&format!("e {} {c}\n", en.words[i]));
+        }
+        for (&(a, b), &c) in &self.en_pairs {
+            s.push_str(&format!("f {} {} {c}\n", en.words[a], en.words[b]));
+        }
         s
     }
 
@@ -388,6 +428,16 @@ impl Habits {
                 ["p", a, b, c] => {
                     if let (Some(a), Some(b), Ok(c)) = (lx.find(a), lx.find(b), c.parse()) {
                         h.pairs.insert((a, b), c);
+                    }
+                }
+                ["e", w, c] => {
+                    if let (Some(i), Ok(c)) = (crate::en::find(w), c.parse()) {
+                        h.en.insert(i, c);
+                    }
+                }
+                ["f", a, b, c] => {
+                    if let (Some(a), Some(b), Ok(c)) = (crate::en::find(a), crate::en::find(b), c.parse()) {
+                        h.en_pairs.insert((a, b), c);
                     }
                 }
                 _ => {}
@@ -423,6 +473,7 @@ mod tests {
             ("thuongf", Some("thường")), ("nguoif", Some("người")), ("duocj", Some("được")), ("tiengs", Some("tiếng")),
             ("vieejtt", Some("việt")), ("Nhacjccc", Some("nhạc")),
             ("windows", None), ("hello", None), ("class", None), ("boss", None), ("focus", None), ("trongg", None),
+            ("cheese", None),
         ] {
             assert_eq!(correct(keys), want, "{keys}");
         }

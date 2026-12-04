@@ -48,9 +48,23 @@
         <h4>Gợi ý từ</h4>
         <div class="list">
           <label class="row"><div class="t">Hiện gợi ý khi gõ<small>Hộp nhỏ phía trên chỗ đang gõ: gõ tr → trong, trên, trước... Gõ xong một từ thì đoán từ tiếp theo. Tab chọn từ đầu</small></div><span class="sw"><input type="checkbox" data-cfg="suggest"><span></span></span></label>
+          <label class="row"><div class="t">Gợi ý từ tiếng Anh<small>Ưu tiên từ hay dùng khi chat: th → thanks, so → sorry. Đoán từ tiếp theo: thank → you, good → morning. Sửa cả từ gõ sai: recieve → receive. Chạy cả khi đang bật tiếng Việt. Không hiện trong VS Code, terminal</small></div><span class="sw"><input type="checkbox" data-cfg="suggest_en"><span></span></span></label>
           <label class="row"><div class="t">Chọn gợi ý bằng phím số<small>Đang gõ dở một từ thì 1–5 chọn từ theo số. Tắt nếu hay gõ chữ liền số (vd. tên đăng nhập)</small></div><span class="sw"><input type="checkbox" data-cfg="suggest_digits"><span></span></span></label>
           <label class="row"><div class="t">Học thói quen gõ<small>Từ hay gõ được xếp lên đầu. Chỉ ghi từ tiếng Việt có trong từ điển, lưu trên máy này</small></div><span class="sw"><input type="checkbox" data-cfg="suggest_learn"><span></span></span></label>
           <div class="row"><div class="t">Xoá dữ liệu đã học</div><button class="btn" id="clearHabits">Xoá</button></div>
+        </div>
+      </div>
+
+      <div class="group">
+        <h4>Phím bật/tắt gợi ý</h4>
+        <div class="list">
+          <div class="row" id="skRow">
+            <div class="t"><span id="skShow"></span><small>Bấm để ẩn/hiện hộp gợi ý ngay khi đang gõ, không cần mở cửa sổ này</small></div>
+            <button class="btn" id="skClear">Tắt</button>
+            <button class="btn" id="skRecord">Đổi</button>
+          </div>
+          <div class="chips" id="skPresets"></div>
+          <div class="err" id="skErr" hidden></div>
         </div>
       </div>
 
@@ -137,6 +151,24 @@
           <label class="row"><div class="t">Gõ tắt cả khi đang gõ tiếng Anh</div><span class="sw"><input type="checkbox" data-cfg="macro_when_off"><span></span></span></label>
         </div>
         <p class="hint">Gõ khoá rồi nhấn Space. Khoá chỉ gồm chữ a–z.</p>
+        <div class="row" style="gap:8px;margin-top:8px">
+          <button class="btn" id="mImport">Nhập từ file UniKey…</button>
+          <button class="btn" id="mExport">Xuất ra file</button>
+          <input type="file" id="mFile" accept=".txt,.ukm,text/plain" hidden>
+        </div>
+      </div>
+
+      <div class="group">
+        <h4 id="kwTitle">Từ giữ nguyên</h4>
+        <div class="list">
+          <div class="row">
+            <input class="field mono" id="kwInput" placeholder="từ tiếng Anh, vd. data, rust, post">
+            <button class="btn primary" id="kwAdd">Thêm</button>
+          </div>
+          <div class="err" id="kwErr" hidden></div>
+          <div id="kwList"></div>
+        </div>
+        <p class="hint">Gõ xong các từ này (dấu cách, dấu câu) thì trả lại đúng phím đã gõ: data không thành dât, rust không thành rút.</p>
       </div>
     </section>
 
@@ -166,6 +198,7 @@
           <div class="row"><div class="t"><span id="adminText">Đang chạy bằng quyền thường</span></div><button class="btn" id="relaunchAdmin">Chạy lại bằng quyền admin</button></div>
           <label class="row"><div class="t">Mở cửa sổ này khi khởi động<small>Cả khi chạy cùng Windows</small></div><span class="sw"><input type="checkbox" data-cfg="show_on_start"><span></span></span></label>
           <label class="row"><div class="t">Âm thanh khi chuyển Anh/Việt<small>Tiếng cao: tiếng Việt, tiếng thấp: tiếng Anh</small></div><span class="sw"><input type="checkbox" data-cfg="sound"><span></span></span></label>
+          <label class="row"><div class="t">Báo V / E cạnh chỗ đang gõ<small>Bấm phím chuyển Anh/Việt thì hiện chế độ mới trong giây lát</small></div><span class="sw"><input type="checkbox" data-cfg="mode_hint"><span></span></span></label>
           <div class="row"><div class="t">Giao diện</div><select class="field sel" id="theme"><option value="system">Theo Windows</option><option value="light">Sáng</option><option value="dark">Tối</option></select></div>
           <label class="row"><div class="t">Đóng cửa sổ thì thu xuống khay<small>Bộ gõ vẫn chạy, bấm icon V/E để mở lại</small></div><span class="sw"><input type="checkbox" data-cfg="close_to_tray"><span></span></span></label>
         </div>

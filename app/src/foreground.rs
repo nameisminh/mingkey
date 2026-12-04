@@ -37,6 +37,39 @@ pub fn focus_in_web_content(hwnd: HWND) -> bool {
     String::from_utf16_lossy(&buf[..n]) == "Chrome_RenderWidgetHostHWND"
 }
 
+/// Ô đang nhập là ô mật khẩu kiểu Win32 (Edit có ES_PASSWORD). Nhanh, gọi được trong hook.
+pub fn focus_is_win32_password(hwnd: HWND) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GUITHREADINFO, GWL_STYLE, GetClassNameW, GetGUIThreadInfo, GetWindowLongW,
+    };
+    const ES_PASSWORD: u32 = 0x20;
+    let tid = unsafe { GetWindowThreadProcessId(hwnd, None) };
+    let mut info = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+    if tid == 0 || unsafe { GetGUIThreadInfo(tid, &mut info) }.is_err() || info.hwndFocus.0.is_null() {
+        return false;
+    }
+    let mut buf = [0u16; 64];
+    let n = unsafe { GetClassNameW(info.hwndFocus, &mut buf) } as usize;
+    let class = String::from_utf16_lossy(&buf[..n]).to_ascii_lowercase();
+    let style = unsafe { GetWindowLongW(info.hwndFocus, GWL_STYLE) } as u32;
+    class.contains("edit") && style & ES_PASSWORD != 0
+}
+
+/// UI Automation cho luồng đang gọi (để hỏi ô mật khẩu trong trình duyệt, ứng dụng WPF/UWP...).
+pub fn uia() -> Option<windows::Win32::UI::Accessibility::IUIAutomation> {
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
+    use windows::Win32::UI::Accessibility::CUIAutomation;
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()
+    }
+}
+
+/// Ô đang nhập là ô mật khẩu (theo UI Automation). Có thể mất vài mili giây: không gọi trong hook.
+pub fn focus_is_password(uia: &windows::Win32::UI::Accessibility::IUIAutomation) -> bool {
+    unsafe { uia.GetFocusedElement().and_then(|e| e.CurrentIsPassword()).is_ok_and(|b| b.as_bool()) }
+}
+
 /// Tiêu đề cửa sổ (trình duyệt: tên tab đang mở).
 pub fn window_title(hwnd: HWND) -> String {
     use windows::Win32::UI::WindowsAndMessaging::GetWindowTextW;

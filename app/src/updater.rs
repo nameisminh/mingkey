@@ -17,6 +17,14 @@ use crate::commands::AppState;
 const FIRST_CHECK: Duration = Duration::from_secs(15);
 const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 
+/// Đang trong game: bao lâu xem lại một lần để tự cập nhật.
+const WAIT_GAME: Duration = Duration::from_secs(60);
+
+/// Đang chơi game hoặc dùng ứng dụng toàn màn hình.
+fn in_game() -> bool {
+    matches!(crate::hook::status().reason.as_str(), "game" | "fullscreen")
+}
+
 /// Đang tải hoặc cài: không cho chạy hai lần cùng lúc.
 static BUSY: AtomicBool = AtomicBool::new(false);
 
@@ -50,6 +58,8 @@ pub async fn install(app: &AppHandle) -> Result<(), String> {
     if BUSY.swap(true, Ordering::SeqCst) {
         return Err("Đang cập nhật rồi".into());
     }
+    // Bộ cài đóng app ngay, không qua sự kiện thoát: lưu thói quen gõ trước.
+    crate::hook::save_habits_now();
     let result = download_and_install(app).await;
     BUSY.store(false, Ordering::SeqCst);
     result?;
@@ -93,8 +103,14 @@ pub fn spawn_auto_check(app: AppHandle) {
                 if let Ok(Some(info)) = tauri::async_runtime::block_on(check(&app)) {
                     let _ = app.emit("update-available", &info);
                     let auto = app.state::<AppState>().cfg.lock().map(|c| c.auto_update).unwrap_or(false);
-                    if auto && let Err(e) = tauri::async_runtime::block_on(install(&app)) {
-                        eprintln!("Tự cập nhật thất bại: {e}");
+                    if auto {
+                        // Bộ cài đóng và mở lại MingKey: không làm giữa trận, đợi rời game / toàn màn hình.
+                        while in_game() {
+                            std::thread::sleep(WAIT_GAME);
+                        }
+                        if let Err(e) = tauri::async_runtime::block_on(install(&app)) {
+                            eprintln!("Tự cập nhật thất bại: {e}");
+                        }
                     }
                 }
                 std::thread::sleep(EVERY);

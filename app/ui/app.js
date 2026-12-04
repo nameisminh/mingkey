@@ -15,11 +15,11 @@ function mockBackend() {
   let cfg = {
     vietnamese: true, toggle_key: "Alt+Z", new_tone_style: true, w_standalone: true, spell_check: true, auto_restore: true, cap_sentence: true, cap_newline: true, fix_autocomplete: true, game_chat_enter: true, unhook_in_game: false,
     auto_off_fullscreen: true, pass_held_keys: true, close_to_tray: true, auto_update: true,
-    remember_per_app: false, restore_key: "", off_non_us_layout: true, macro_when_off: false, sound: false, show_on_start: false, theme: "system",
-    auto_correct: true, suggest: true, suggest_digits: true, suggest_learn: true,
+    remember_per_app: false, restore_key: "", off_non_us_layout: true, macro_when_off: false, sound: false, mode_hint: true, show_on_start: false, theme: "system",
+    auto_correct: true, suggest: true, suggest_digits: true, suggest_learn: true, suggest_key: "", suggest_en: true, keep_words: [],
     games: ["valorant.exe", "cs2.exe", "minecraft.exe"], macros: { dc: "được", ko: "không", vn: "Việt Nam" },
   };
-  const status = { vietnamese: true, active: true, reason: "", app: "chrome.exe", last_app: "chrome.exe", hotkey: "Alt+Z" };
+  const status = { vietnamese: true, active: true, reason: "", app: "chrome.exe", last_app: "chrome.exe", hotkey: "Alt+Z", suggest: true };
   let auto = false;
   const subs = [];
   const emit = () => subs.forEach((f) => f({ ...status }));
@@ -100,6 +100,11 @@ $("#tabs").addEventListener("click", (e) => {
 // ---------- Trạng thái ----------
 function renderStatus(s) {
   status = s;
+  // Phím bật/tắt gợi ý đổi cấu hình từ bên ngoài cửa sổ: cập nhật công tắc cho khớp.
+  if (cfg && typeof s.suggest === "boolean" && cfg.suggest !== s.suggest) {
+    cfg = { ...cfg, suggest: s.suggest };
+    $$('[data-cfg="suggest"]').forEach((el) => (el.checked = s.suggest));
+  }
   const paused = s.vietnamese && !s.active;
   $$("#seg button").forEach((b) => b.classList.toggle("on", (b.dataset.v === "1") === s.vietnamese));
   $("#seg").classList.toggle("paused", paused);
@@ -132,6 +137,7 @@ function render() {
   if (!recording) renderHotkey();
   renderGames();
   renderMacros();
+  renderKeepWords();
 }
 document.addEventListener("change", (e) => {
   const el = e.target.closest("[data-cfg]");
@@ -144,7 +150,9 @@ const HK = {
   toggle: { key: "toggle_key", row: "#hkRow", show: "#hkShow", rec: "#hkRecord", chips: "#presets", err: "#hkErr", label: "Phím chuyển",
     presets: ["Alt+Z", "Ctrl+Shift", "Ctrl+Space", "Ctrl+`", "F9"] },
   restore: { key: "restore_key", row: "#rkRow", show: "#rkShow", rec: "#rkRecord", chips: "#rkPresets", err: "#rkErr", label: "Phím phục hồi từ",
-    presets: ["Ctrl+Space", "Ctrl+Shift+Space", "Alt+X", "F8"] },
+    presets: ["Ctrl+Space", "Ctrl+Shift+Space", "Alt+X", "F8"], clear: "#rkClear" },
+  suggest: { key: "suggest_key", row: "#skRow", show: "#skShow", rec: "#skRecord", chips: "#skPresets", err: "#skErr", label: "Phím bật/tắt gợi ý",
+    presets: ["Ctrl+Alt+S", "Alt+S", "Ctrl+`", "F10"], clear: "#skClear" },
 };
 let recording = null;
 let resumeVi = false;
@@ -159,8 +167,8 @@ function renderHotkey(live) {
       : val ? kbdHtml(val) : '<span class="val">Đang tắt</span>';
     $(h.rec).textContent = rec ? "Huỷ" : "Đổi";
     $(h.chips).innerHTML = h.presets.map((p) => `<button class="chip mono ${p === val ? "on" : ""}" data-p="${esc(p)}">${esc(p)}</button>`).join("");
+    if (h.clear) $(h.clear).hidden = !val || rec;
   }
-  $("#rkClear").hidden = !cfg.restore_key || recording?.target === "restore";
 }
 
 async function useHotkey(target, text) {
@@ -191,8 +199,8 @@ for (const [id, h] of Object.entries(HK)) {
     if (b) useHotkey(id, b.dataset.p);
   });
   $(h.rec).addEventListener("click", () => (recording ? stopRec() : startRec(id)));
+  if (h.clear) $(h.clear).addEventListener("click", () => useHotkey(id, ""));
 }
-$("#rkClear").addEventListener("click", () => useHotkey("restore", ""));
 
 const MODS = [["Control", "Ctrl"], ["Alt", "Alt"], ["Shift", "Shift"], ["Meta", "Win"]];
 const modNames = (set) => MODS.filter(([k]) => set.has(k)).map(([, n]) => n);
@@ -321,6 +329,68 @@ $("#mList").addEventListener("click", (e) => {
   const m = { ...cfg.macros };
   delete m[b.dataset.del];
   save({ macros: m });
+});
+
+// Nhập / xuất gõ tắt theo định dạng của UniKey: mỗi dòng "khoá:nội dung", dòng bắt đầu bằng ; là ghi chú.
+$("#mImport").addEventListener("click", () => $("#mFile").click());
+$("#mFile").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  const text = (await file.text()).replace(/^﻿/, "");
+  const add = {};
+  let skipped = 0;
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim() || line.startsWith(";")) continue;
+    const i = line.indexOf(":");
+    const key = line.slice(0, i).trim().toLowerCase();
+    const val = line.slice(i + 1).trim();
+    if (i > 0 && /^[a-z]+$/.test(key) && val) add[key] = val;
+    else skipped++;
+  }
+  const n = Object.keys(add).length;
+  if (!n) return toast("Không đọc được cụm gõ tắt nào trong file", true);
+  await save({ macros: { ...cfg.macros, ...add } }, `Đã nhập ${n} cụm gõ tắt` + (skipped ? `, bỏ qua ${skipped} dòng (khoá phải là chữ a–z)` : ""));
+});
+$("#mExport").addEventListener("click", () => {
+  const body = ";DO NOT DELETE THIS LINE*** version=1 ***\r\n" +
+    Object.entries(cfg.macros).map(([k, v]) => `${k}:${v}`).join("\r\n") + "\r\n";
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["﻿" + body], { type: "text/plain;charset=utf-8" }));
+  a.download = "mingkey-go-tat.txt";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  toast("Đã xuất vào thư mục Tải về");
+});
+
+// ---------- Từ giữ nguyên ----------
+function renderKeepWords() {
+  const words = cfg.keep_words || [];
+  $("#kwTitle").textContent = `Từ giữ nguyên (${words.length})`;
+  $("#kwList").innerHTML = words.length
+    ? words.map((w) => `<div class="row"><div class="t mono">${esc(w)}</div><button class="x" data-kw="${esc(w)}" title="Bỏ">×</button></div>`).join("")
+    : '<div class="empty">Chưa có từ nào.</div>';
+}
+function addKeepWord() {
+  const words = $("#kwInput").value.toLowerCase().split(/[\s,]+/).filter(Boolean);
+  const err = $("#kwErr");
+  err.hidden = true;
+  const bad = words.find((w) => !/^[a-z]+$/.test(w));
+  if (bad) {
+    err.textContent = `“${bad}”: chỉ gồm chữ a–z, không dấu.`;
+    err.hidden = false;
+    return;
+  }
+  const add = words.filter((w) => !(cfg.keep_words || []).includes(w));
+  if (!add.length) return;
+  $("#kwInput").value = "";
+  save({ keep_words: [...(cfg.keep_words || []), ...add] }, `Đã thêm ${add.join(", ")}`);
+}
+$("#kwAdd").addEventListener("click", addKeepWord);
+$("#kwInput").addEventListener("keydown", (e) => e.key === "Enter" && addKeepWord());
+$("#kwList").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-kw]");
+  if (b) save({ keep_words: cfg.keep_words.filter((w) => w !== b.dataset.kw) });
 });
 
 // ---------- Khác ----------

@@ -41,6 +41,8 @@ pub struct AppConfig {
     pub macro_when_off: bool,
     /// Phát tiếng khi chuyển Anh/Việt.
     pub sound: bool,
+    /// Bấm phím chuyển thì hiện V / E cạnh chỗ đang gõ trong giây lát.
+    pub mode_hint: bool,
     /// Mở cửa sổ cài đặt cả khi khởi động cùng Windows.
     pub show_on_start: bool,
     /// Giao diện: "system", "light" hoặc "dark".
@@ -51,8 +53,15 @@ pub struct AppConfig {
     pub suggest: bool,
     /// Chọn gợi ý bằng phím số 1–5 khi đang gõ dở một từ.
     pub suggest_digits: bool,
+    /// Gợi ý từ tiếng Anh, cả từ gõ sai (enviroment → environment): khi gõ tiếng Anh,
+    /// hoặc khi đang bật tiếng Việt mà gõ từ không phải tiếng Việt.
+    pub suggest_en: bool,
+    /// Phím bật/tắt hộp gợi ý ("" = không dùng), vd. "Ctrl+Alt+S".
+    pub suggest_key: String,
     /// Học từ hay gõ để xếp gợi ý (chỉ lưu từ tiếng Việt có trong từ điển, trên máy này).
     pub suggest_learn: bool,
+    /// Từ gõ xong thì luôn giữ nguyên phím đã gõ (từ tiếng Anh trùng âm tiết tiếng Việt), vd. "rust".
+    pub keep_words: Vec<String>,
     /// Tên file exe (không phân biệt hoa thường) luôn tắt tiếng Việt.
     pub games: Vec<String>,
     /// Gõ tắt: khoá (chữ cái) → nội dung, kích hoạt bằng dấu cách.
@@ -86,12 +95,17 @@ impl Default for AppConfig {
             off_non_us_layout: true,
             macro_when_off: false,
             sound: false,
+            mode_hint: true,
             show_on_start: false,
             theme: "system".into(),
             auto_correct: true,
             suggest: true,
             suggest_digits: true,
+            suggest_key: String::new(),
+            suggest_en: true,
             suggest_learn: true,
+            // Để trống: "rust" / "test" cũng có thể là cách gõ "rút" / "tét" của người khác.
+            keep_words: Vec::new(),
             // Game phổ biến đã có sẵn trong BUILTIN_GAMES; đây là danh sách người dùng tự thêm.
             games: vec!["javaw.exe".into()],
             macros: [("vn", "Việt Nam"), ("ko", "không"), ("dc", "được")]
@@ -145,8 +159,22 @@ impl AppConfig {
                 return Err("Phím phục hồi từ trùng với phím chuyển Anh/Việt".into());
             }
         }
+        if let Some(sk) = self.suggest_hotkey() {
+            let sk = sk.map_err(|e| format!("Phím bật/tắt gợi ý: {e}"))?;
+            if sk == toggle {
+                return Err("Phím bật/tắt gợi ý trùng với phím chuyển Anh/Việt".into());
+            }
+            if self.restore_hotkey().and_then(Result::ok) == Some(sk) {
+                return Err("Phím bật/tắt gợi ý trùng với phím phục hồi từ".into());
+            }
+        }
         if !["system", "light", "dark"].contains(&self.theme.as_str()) {
             return Err(format!("Giao diện \"{}\" không hợp lệ", self.theme));
+        }
+        for w in &self.keep_words {
+            if w.is_empty() || !w.chars().all(|c| c.is_ascii_alphabetic()) {
+                return Err(format!("Từ giữ nguyên \"{w}\" chỉ được chứa chữ cái a–z"));
+            }
         }
         for key in self.macros.keys() {
             if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphabetic()) {
@@ -166,12 +194,20 @@ impl AppConfig {
             cap_newline: self.cap_newline,
             macros: self.macros.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
             auto_correct: self.auto_correct,
+            keep_words: self.keep_words.iter().map(|w| w.to_ascii_lowercase()).collect(),
+            english: self.suggest_en,
         }
     }
 
     /// Phím phục hồi từ, `None` nếu tắt.
     pub fn restore_hotkey(&self) -> Option<Result<crate::hotkey::Hotkey, crate::hotkey::ParseError>> {
         let s = self.restore_key.trim();
+        (!s.is_empty()).then(|| s.parse())
+    }
+
+    /// Phím bật/tắt gợi ý, `None` nếu không dùng.
+    pub fn suggest_hotkey(&self) -> Option<Result<crate::hotkey::Hotkey, crate::hotkey::ParseError>> {
+        let s = self.suggest_key.trim();
         (!s.is_empty()).then(|| s.parse())
     }
 
@@ -275,6 +311,19 @@ impl AppConfig {
     }
 }
 
+/// Trình soạn code và terminal: đã có gợi ý riêng và Tab dùng để tự hoàn thành / thụt lề,
+/// nên không gợi ý từ tiếng Anh ở đây.
+pub fn code_app(exe: &str) -> bool {
+    const APPS: &[&str] = &[
+        "code.exe", "code - insiders.exe", "cursor.exe", "windsurf.exe", "zed.exe", "devenv.exe",
+        "idea64.exe", "pycharm64.exe", "webstorm64.exe", "rider64.exe", "clion64.exe", "goland64.exe",
+        "phpstorm64.exe", "rustrover64.exe", "studio64.exe", "sublime_text.exe", "nvim-qt.exe",
+        "windowsterminal.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "conhost.exe",
+        "wezterm-gui.exe", "alacritty.exe", "mintty.exe", "putty.exe",
+    ];
+    APPS.contains(&exe.to_ascii_lowercase().as_str())
+}
+
 /// Trang web đang mở là bảng tính có ô gợi ý tự động (theo tiêu đề cửa sổ trình duyệt).
 pub fn web_spreadsheet(title: &str) -> bool {
     ["Google Sheets", "Google Trang tính", "Microsoft Excel", "Excel Online"].iter().any(|t| title.contains(t))
@@ -363,6 +412,20 @@ mod tests {
         assert!(cfg.validate().is_err());
         cfg.restore_key = "  ".into();
         cfg.validate().unwrap();
+    }
+
+    #[test]
+    fn validates_suggest_key() {
+        let mut cfg = AppConfig::default();
+        cfg.suggest_key = "Ctrl+Alt+S".into();
+        cfg.validate().unwrap();
+        cfg.suggest_key = cfg.toggle_key.clone();
+        assert!(cfg.validate().is_err());
+        cfg.restore_key = "F8".into();
+        cfg.suggest_key = "F8".into();
+        assert!(cfg.validate().is_err());
+        cfg.suggest_key = "Ctrl+Banana".into();
+        assert!(cfg.validate().is_err());
     }
 
     #[test]

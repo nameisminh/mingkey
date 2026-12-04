@@ -63,6 +63,8 @@ pub struct Status {
     /// Ứng dụng khác MingKey dùng gần nhất (để thêm nhanh vào danh sách game).
     pub last_app: String,
     pub hotkey: String,
+    /// Hộp gợi ý từ đang bật (đổi được bằng phím bật/tắt gợi ý).
+    pub suggest: bool,
 }
 
 struct State {
@@ -83,6 +85,8 @@ struct State {
     last_chat_key: Instant,
     /// Phím phục hồi từ (nếu có đặt).
     restore: Option<Detector>,
+    /// Phím bật/tắt gợi ý (nếu có đặt).
+    suggest_key: Option<Detector>,
     /// Đã bấm phím phục hồi, chờ nhả hết Ctrl/Alt/Shift/Win rồi mới gửi
     /// (gửi Backspace khi Ctrl còn giữ sẽ thành Ctrl+Backspace, xoá cả từ).
     pending_restore: bool,
@@ -95,6 +99,10 @@ struct State {
     habits: Habits,
     /// Gợi ý đang hiện trên màn hình.
     shown: Suggestions,
+    /// Ô đang nhập là ô mật khẩu (luồng theo dõi hỏi UI Automation): không gợi ý, không học.
+    password: bool,
+    /// Lần gõ phím gần nhất, để chỉ hỏi ô mật khẩu khi đang gõ.
+    last_key: Instant,
 }
 
 /// Số gợi ý hiện cùng lúc.
@@ -114,6 +122,10 @@ fn save_habits(text: String) {
 
 fn restore_detector(cfg: &AppConfig) -> Option<Detector> {
     cfg.restore_hotkey().and_then(Result::ok).map(Detector::new)
+}
+
+fn suggest_detector(cfg: &AppConfig) -> Option<Detector> {
+    cfg.suggest_hotkey().and_then(Result::ok).map(Detector::new)
 }
 
 /// Bật chat trong game mà không gõ gì quá lâu thì tự tắt.
@@ -209,6 +221,7 @@ pub fn start(cfg: AppConfig, events: Sender<Status>) {
         vietnamese: cfg.vietnamese,
         toggle: Detector::new(cfg.hotkey()),
         restore: restore_detector(&cfg),
+        suggest_key: suggest_detector(&cfg),
         cfg,
         held: HashSet::new(),
         last_hwnd: 0,
@@ -224,6 +237,8 @@ pub fn start(cfg: AppConfig, events: Sender<Status>) {
         published: Status::default(),
         habits: load_habits(),
         shown: Suggestions::default(),
+        password: false,
+        last_key: Instant::now(),
     });
     popup::start();
     std::thread::spawn(mingkey_engine::warm_up);
@@ -249,25 +264,31 @@ pub fn start(cfg: AppConfig, events: Sender<Status>) {
 
     std::thread::Builder::new()
         .name("mingkey-poll".into())
-        .spawn(|| for tick in (0u32..).cycle() {
-            // Hỏi Windows ngoài khoá (có thể mất vài mili giây), rồi chỉ khoá để ghi kết quả.
-            let hwnd = unsafe { GetForegroundWindow() };
-            let exe = foreground::process_name(hwnd).unwrap_or_default();
-            let fullscreen = foreground::fullscreen_app_running() || foreground::borderless_fullscreen(hwnd);
-            let layout_other = foreground::non_english_layout(hwnd);
-            if let Some(st) = lock().as_mut() {
-                st.fullscreen = fullscreen;
-                st.layout_other = layout_other;
-                st.set_foreground(hwnd, exe);
-            }
-            // Lưu thói quen gõ khoảng nửa phút một lần nếu có thay đổi (ghi file ngoài khoá).
-            if tick % 100 == 99 {
-                let text = lock().as_mut().and_then(|st| st.habits.take_dirty().then(|| st.habits.to_text()));
-                if let Some(text) = text {
-                    save_habits(text);
+        .spawn(|| {
+            let uia = foreground::uia();
+            for tick in (0u32..).cycle() {
+                // Hỏi Windows ngoài khoá (có thể mất vài mili giây), rồi chỉ khoá để ghi kết quả.
+                let hwnd = unsafe { GetForegroundWindow() };
+                let exe = foreground::process_name(hwnd).unwrap_or_default();
+                let fullscreen = foreground::fullscreen_app_running() || foreground::borderless_fullscreen(hwnd);
+                let layout_other = foreground::non_english_layout(hwnd);
+                // Ô mật khẩu: chỉ hỏi khi vừa gõ phím và gợi ý / học đang bật (hỏi UI Automation tốn công cho ứng dụng kia).
+                let check_pw = lock().as_ref().is_some_and(State::wants_password_check);
+                let password = check_pw && uia.as_ref().is_some_and(foreground::focus_is_password);
+                if let Some(st) = lock().as_mut() {
+                    st.fullscreen = fullscreen;
+                    st.layout_other = layout_other;
+                    st.set_foreground(hwnd, exe);
+                    if check_pw {
+                        st.set_password(password);
+                    }
                 }
+                // Lưu thói quen gõ khoảng nửa phút một lần nếu có thay đổi (ghi file ngoài khoá).
+                if tick % 100 == 99 {
+                    save_habits_now();
+                }
+                std::thread::sleep(POLL);
             }
-            std::thread::sleep(POLL);
         })
         .expect("tạo luồng theo dõi cửa sổ");
 }
@@ -278,7 +299,9 @@ pub fn apply_config(cfg: AppConfig) {
         st.engine = Engine::new(cfg.engine_config());
         st.toggle = Detector::new(cfg.hotkey());
         st.restore = restore_detector(&cfg);
+        st.suggest_key = suggest_detector(&cfg);
         st.cfg = cfg;
+        st.sync_english();
         st.shown = Suggestions::default();
         popup::hide();
         st.update_reason();
@@ -300,6 +323,13 @@ pub fn toggle() -> Status {
     let Some(st) = g.as_mut() else { return Status::default() };
     st.flip();
     st.status()
+}
+
+/// Bật/tắt hộp gợi ý (menu khay). Trạng thái mới đi qua kênh `events` như mọi thay đổi khác.
+pub fn toggle_suggest() {
+    if let Some(st) = lock().as_mut() {
+        st.toggle_suggest();
+    }
 }
 
 pub fn status() -> Status {
@@ -354,6 +384,7 @@ impl State {
             app: self.app.clone(),
             last_app: self.last_app.clone(),
             hotkey: self.toggle.hotkey.to_string(),
+            suggest: self.cfg.suggest,
         }
     }
 
@@ -372,6 +403,7 @@ impl State {
     fn set_foreground(&mut self, hwnd: HWND, exe: String) {
         if hwnd.0 as isize != self.last_hwnd {
             self.last_hwnd = hwnd.0 as isize;
+            self.password = false;
             self.engine.reset();
             if !self.shown.words.is_empty() {
                 self.shown = Suggestions::default();
@@ -393,6 +425,7 @@ impl State {
             self.engine.reset();
         }
         self.app = exe;
+        self.sync_english();
         self.update_reason();
         self.publish();
     }
@@ -452,6 +485,20 @@ impl State {
         }
     }
 
+    /// Đang gõ trong bảng tính (Excel, Calc, Google Sheets...), nơi Tab dùng để sang ô khác.
+    fn in_spreadsheet(&self) -> bool {
+        let exe = self.app.to_ascii_lowercase();
+        if matches!(exe.as_str(), "excel.exe" | "et.exe" | "scalc.exe") {
+            return true;
+        }
+        let browser = self.cfg.autocomplete(&self.app) == Autocomplete::Browser;
+        if !browser && exe != "soffice.bin" {
+            return false;
+        }
+        let title = foreground::window_title(unsafe { GetForegroundWindow() });
+        if browser { web_spreadsheet(&title) } else { title.contains("LibreOffice Calc") }
+    }
+
     /// Thực hiện việc engine yêu cầu. Chỉ hỏi Windows về ô gợi ý khi thật sự phải xoá chữ.
     fn apply(&self, action: Action, resend: Option<&KBDLLHOOKSTRUCT>) -> bool {
         let fix = matches!(&action, Action::Replace { backspaces, .. } if *backspaces > 0) && self.fix_autocomplete();
@@ -462,6 +509,10 @@ impl State {
     fn hotkey_toggle(&mut self) {
         if !self.in_game() {
             self.flip();
+            if self.cfg.mode_hint {
+                let text = if self.vietnamese { "V · Tiếng Việt" } else { "E · English" };
+                popup::flash(text, self.cfg.theme.clone());
+            }
         } else {
             self.set_chat(!self.game_chat);
         }
@@ -481,6 +532,7 @@ impl State {
         let vk = kb.vkCode;
         let down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
         let repeat = if down {
+            self.last_key = Instant::now();
             self.heal_held(vk);
             !self.held.insert(vk)
         } else {
@@ -508,6 +560,26 @@ impl State {
                 // Vừa nhấn đủ tổ hợp có Alt/Win: chèn phím trống trước khi nhả.
                 if !was_armed && self.toggle.armed() && (mods.alt || mods.win) {
                     send_noop();
+                }
+            }
+        }
+        // Phím bật/tắt gợi ý: dùng được cả khi đang gõ tiếng Anh.
+        if let Some(det) = self.suggest_key.as_mut() {
+            let was_armed = det.armed();
+            match det.on_event(vk, down, repeat, mods) {
+                Hit::ToggleSwallow => {
+                    self.toggle_suggest();
+                    if mods.alt || mods.win {
+                        send_noop();
+                    }
+                    return true;
+                }
+                Hit::Swallow => return true,
+                Hit::Toggle => self.toggle_suggest(),
+                Hit::None => {
+                    if !was_armed && det.armed() && (mods.alt || mods.win) {
+                        send_noop();
+                    }
                 }
             }
         }
@@ -591,19 +663,8 @@ impl State {
             self.engine.reset();
             return false;
         }
-        // Chọn gợi ý: Tab lấy từ đầu, phím số 1–5 lấy theo số (chỉ khi đang gõ dở một từ).
-        let pick = match vk {
-            v if v == VK_TAB.0 as u32 && !mods.shift => Some(0),
-            0x31..=0x35 | 0x61..=0x65 if !mods.shift && self.cfg.suggest_digits && self.shown.completing => {
-                Some((vk as usize - 1) & 0xF)
-            }
-            _ => None,
-        };
-        if let Some(i) = pick
-            && let Some(word) = self.current_pick(i)
-        {
-            let action = self.engine.accept(&word);
-            return self.apply(action, None);
+        if let Some(swallow) = self.try_pick(vk, mods) {
+            return swallow;
         }
         if vk == VK_BACK.0 as u32 {
             let action = self.engine.on_backspace();
@@ -651,8 +712,62 @@ impl State {
         (self.suggestions() == self.shown).then(|| word.clone())
     }
 
+    /// Có cần hỏi ô mật khẩu không: gõ trong 3 giây qua, đang gõ tiếng Việt, gợi ý hoặc học đang bật.
+    fn wants_password_check(&self) -> bool {
+        self.last_key.elapsed() < Duration::from_secs(3)
+            && (self.typing_vietnamese() || self.english_suggest())
+            && !self.in_game()
+            && (self.cfg.suggest || self.cfg.suggest_learn)
+    }
+
+    fn set_password(&mut self, on: bool) {
+        self.password = on;
+        if on && !self.shown.words.is_empty() {
+            self.shown = Suggestions::default();
+            popup::hide();
+        }
+    }
+
+    /// Đang ở ô mật khẩu (Win32 hỏi ngay được; trình duyệt / WPF do luồng theo dõi hỏi).
+    fn in_password(&self) -> bool {
+        self.password || foreground::focus_is_win32_password(unsafe { GetForegroundWindow() })
+    }
+
+    /// Chọn gợi ý: Tab lấy từ đầu, phím số 1–5 lấy theo số (chỉ khi đang gõ dở một từ).
+    /// Trong bảng tính Tab là sang ô bên cạnh, không lấy gợi ý.
+    /// `Some(chặn phím)` nếu đã chọn một gợi ý.
+    fn try_pick(&mut self, vk: u32, mods: Mods) -> Option<bool> {
+        let i = match vk {
+            v if v == VK_TAB.0 as u32 && !mods.shift && !self.shown.words.is_empty() && !self.in_spreadsheet() => 0,
+            0x31..=0x35 | 0x61..=0x65 if !mods.shift && self.cfg.suggest_digits && self.shown.completing => {
+                (vk as usize - 1) & 0xF
+            }
+            _ => return None,
+        };
+        let word = self.current_pick(i)?;
+        let action = self.engine.accept(&word);
+        Some(self.apply(action, None))
+    }
+
+    /// Bật / tắt gợi ý tiếng Anh theo cấu hình và ứng dụng đang dùng
+    /// (trình soạn code, terminal có gợi ý riêng và cần Tab).
+    fn sync_english(&mut self) {
+        self.engine.config.english = self.cfg.suggest_en && !crate::config::code_app(&self.app);
+    }
+
+    /// Đang tắt tiếng Việt và có gợi ý tiếng Anh (không trong game, ô mật khẩu, trình soạn code / terminal).
+    fn english_suggest(&self) -> bool {
+        !self.vietnamese
+            && self.reason.is_empty()
+            && self.cfg.suggest
+            && self.engine.config.english
+    }
+
     fn suggestions(&self) -> Suggestions {
-        if self.cfg.suggest && self.typing_vietnamese() && !self.in_game() {
+        if self.english_suggest() && !self.in_password() {
+            return self.engine.suggestions(&self.habits, SUGGEST_COUNT);
+        }
+        if self.cfg.suggest && self.typing_vietnamese() && !self.in_game() && !self.in_password() {
             self.engine.suggestions(&self.habits, SUGGEST_COUNT)
         } else {
             Suggestions::default()
@@ -661,8 +776,15 @@ impl State {
 
     /// Sau mỗi phím: học từ vừa gõ xong, cập nhật hộp gợi ý nếu có thay đổi.
     fn refresh_suggestions(&mut self) {
+        if let Some((prev, word)) = self.engine.take_typed_en()
+            && self.cfg.suggest_learn
+            && !self.in_password()
+        {
+            self.habits.learn_en(prev.as_deref(), &word);
+        }
         if let Some((prev, word)) = self.engine.take_typed()
             && self.cfg.suggest_learn
+            && !self.in_password()
         {
             self.habits.learn(prev.as_deref(), &word);
         }
@@ -679,7 +801,8 @@ impl State {
 
     /// Đang tắt tiếng Việt: chữ đi thẳng; chỉ theo dõi từ đang gõ nếu bật gõ tắt khi tắt tiếng Việt.
     fn handle_english(&mut self, vk: u32, mods: Mods) -> bool {
-        if !self.cfg.macro_when_off || self.cfg.macros.is_empty() {
+        let macros = self.cfg.macro_when_off && !self.cfg.macros.is_empty();
+        if !macros && !self.english_suggest() {
             self.engine.reset();
             return false;
         }
@@ -689,6 +812,9 @@ impl State {
         if mods.ctrl || mods.alt || mods.win {
             self.engine.reset();
             return false;
+        }
+        if let Some(swallow) = self.try_pick(vk, mods) {
+            return swallow;
         }
         match vk {
             v if v == VK_BACK.0 as u32 => {
@@ -715,10 +841,26 @@ impl State {
     fn flip(&mut self) {
         self.vietnamese = !self.vietnamese;
         self.engine.reset();
+        // Chuyển sang tiếng Anh (bằng khay hay phím chuyển nhả ra mới tính) thì ẩn gợi ý ngay.
+        self.shown = Suggestions::default();
+        popup::hide();
         if self.cfg.sound {
             beep(self.vietnamese);
         }
         self.remember_mode();
+        self.publish();
+    }
+
+    /// Phím bật/tắt gợi ý: đổi `suggest`, báo nhanh cạnh chỗ gõ, lưu cấu hình (ngoài hook).
+    fn toggle_suggest(&mut self) {
+        self.cfg.suggest = !self.cfg.suggest;
+        self.shown = Suggestions::default();
+        let text = if self.cfg.suggest { "Gợi ý từ: Bật" } else { "Gợi ý từ: Tắt" };
+        popup::flash(text, self.cfg.theme.clone());
+        let cfg = self.cfg.clone();
+        std::thread::spawn(move || {
+            let _ = cfg.save();
+        });
         self.publish();
     }
 
@@ -737,6 +879,14 @@ pub fn clear_app_modes() {
     if let Some(st) = lock().as_mut() {
         st.modes = AppModes::default();
         st.modes.save();
+    }
+}
+
+/// Lưu ngay thói quen gõ chưa lưu (trước khi thoát / cập nhật).
+pub fn save_habits_now() {
+    let text = lock().as_mut().and_then(|st| st.habits.take_dirty().then(|| st.habits.to_text()));
+    if let Some(text) = text {
+        save_habits(text);
     }
 }
 

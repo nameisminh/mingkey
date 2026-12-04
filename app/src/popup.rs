@@ -44,6 +44,21 @@ pub fn show(content: Content) {
     notify();
 }
 
+/// Hiện một dòng thông báo ngắn rồi tự ẩn (nếu chưa bị nội dung khác thay).
+pub fn flash(text: &str, theme: String) {
+    let content = Content { words: vec![text.to_string()], numbered: false, theme };
+    show(content.clone());
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+        let mut cur = CONTENT.lock().unwrap_or_else(|e| e.into_inner());
+        if cur.as_ref() == Some(&content) {
+            *cur = None;
+            drop(cur);
+            notify();
+        }
+    });
+}
+
 pub fn hide() {
     *CONTENT.lock().unwrap_or_else(|e| e.into_inner()) = None;
     notify();

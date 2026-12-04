@@ -4,31 +4,61 @@ Bộ gõ tiếng Việt viết bằng Rust cho Windows, **tự tắt khi chơi g
 
 ## Tính năng
 
-- **Cửa sổ cài đặt nhỏ gọn** (Tauri), dùng font hệ thống và tự theo chế độ sáng/tối của Windows. Có 4 tab: Chung, Game, Gõ tắt, Khác.
-- **Icon khay hệ thống**: **V** xanh khi gõ tiếng Việt, **E** xám khi tiếng Anh hoặc đang tạm nghỉ trong game. Bấm trái để chuyển, bấm đúp để mở cửa sổ, bấm phải để mở menu.
-- **Cài đặt áp dụng ngay**, không cần khởi động lại.
-- **Phím chuyển**: bấm "Đổi" rồi nhấn tổ hợp, hoặc chọn từ các phím có sẵn.
-- **Chơi game**: danh sách game, thêm nhanh "ứng dụng vừa dùng" hoặc chọn từ các ứng dụng đang mở, tự tắt khi toàn màn hình, giữ phím thì không thêm dấu.
-- **Gõ tắt**: gõ khoá rồi nhấn Space (`vn` → `Việt Nam`).
-- **Khác**: khởi động cùng Windows, đóng cửa sổ thì thu xuống khay, mở file cấu hình, khôi phục mặc định.
-- Chỉ cho chạy một bản MingKey cùng lúc.
+**Gõ**
+- Lõi UniKey dịch sang Rust: Telex, đặt dấu kiểu mới / cũ, Backspace rồi gõ tiếp vẫn đặt dấu đúng.
+- **Kiểm tra chính tả** và **tự khôi phục**: gõ xong từ không phải tiếng Việt thì trả lại đúng phím đã gõ (`windows` không thành `ưindows`). Danh sách `keep_words` cho những từ luôn giữ nguyên (`rust`).
+- **Tự sửa lỗi gõ** khi kết thúc từ: `nhacjccc` → `nhạc`, `biern` → `biển`.
+- **Phím phục hồi từ** (vd. `Ctrl+Space`): đổi từ đang gõ về đúng các phím đã bấm.
+- Tự viết hoa đầu câu / đầu dòng; sửa lỗi xoá chữ ở ô có gợi ý tự động (Excel, thanh địa chỉ trình duyệt).
+- Click chuột là kết thúc từ, không sửa nhầm vào chữ cũ.
+- **Gõ tắt**: gõ khoá rồi nhấn Space (`vn` → `Việt Nam`), dùng được cả khi đang tắt tiếng Việt.
+
+**Gợi ý từ**
+- Hộp gợi ý phía trên chỗ đang gõ: hoàn thành từ (`tr` → trong, trên…) và đoán từ tiếp theo. Chọn bằng Tab hoặc phím 1–5.
+- Gợi ý tiếng Anh, đoán cả từ gõ sai (`enviroment` → environment). Tự tắt trong game, trình soạn code, terminal.
+- Học từ hay gõ (chỉ lưu từ tiếng Việt có trong từ điển, trên máy này). Không gợi ý, không học ở ô mật khẩu.
+- Phím bật/tắt gợi ý, hoặc bấm "Gợi ý từ" trong menu khay.
+
+**Chơi game**
+- Danh sách game (exe), thêm nhanh "ứng dụng vừa dùng" hoặc chọn từ các ứng dụng đang mở.
+- Tự tắt khi có ứng dụng toàn màn hình; giữ phím (giữ W để chạy) thì không thêm dấu.
+- **Chat trong game**: Enter mở chat thì bật tiếng Việt, Enter gửi / Esc thì tắt.
+- **Gỡ hẳn hook khi trong game** (tuỳ chọn) cho game có anti-cheat khó tính.
+- Chạy bằng quyền admin để gõ được trong game / ứng dụng chạy admin.
+- Tự cập nhật không bao giờ cài giữa trận: đợi rời game mới cài.
+
+**Ứng dụng**
+- Cửa sổ cài đặt nhỏ gọn (Tauri), 4 tab: Chung, Game, Gõ tắt, Hệ thống. Theo sáng/tối của Windows hoặc chọn tay.
+- Icon khay **V** xanh / **E** xám. Bấm trái để chuyển, bấm đúp mở cửa sổ, bấm phải mở menu.
+- Nhớ Anh/Việt riêng cho từng ứng dụng; tự tắt khi bàn phím không phải tiếng Anh (bộ gõ Nhật, Trung).
+- Phát tiếng / hiện V–E cạnh chỗ gõ khi chuyển; cài đặt áp dụng ngay.
+- Khởi động cùng Windows, thu xuống khay, tự cập nhật qua GitHub Releases. Chỉ chạy một bản cùng lúc.
 
 ## Cấu trúc
 
 ```
 mingkey/
-├── engine/          mingkey-engine: lõi UniKey dịch sang Rust (Telex, kiểm tra chính tả, khôi phục phím), LGPL
-└── app/             MingKey.exe (Tauri)
-    ├── src/
-    │   ├── hook.rs        hook bàn phím trên luồng riêng, trạng thái dùng chung, nhận diện game
-    │   ├── hotkey.rs      đọc tên phím chuyển và nhận phím chuyển
-    │   ├── tray.rs        icon khay V/E và menu
-    │   ├── commands.rs    các lệnh giao diện gọi xuống
-    │   ├── config.rs      %APPDATA%\mingkey\config.toml
-    │   ├── foreground.rs  cửa sổ đang dùng, toàn màn hình, danh sách ứng dụng
-    │   └── autostart.rs   khởi động cùng Windows (registry HKCU\…\Run)
-    ├── ui/            index.html, style.css, app.js (không cần bundler)
-    └── icons/
+├── engine/          mingkey-engine (LGPL)
+│   └── src/
+│       ├── ukengine.rs    lõi UniKey dịch sang Rust (Telex, kiểm tra chính tả, khôi phục phím)
+│       ├── lib.rs         Engine: phím vào → Pass / Replace, gõ tắt, tự sửa, gợi ý
+│       ├── dict.rs        từ điển tiếng Việt, đoán từ tiếp theo, thói quen gõ (words.txt, phrases.txt)
+│       └── en.rs          gợi ý tiếng Anh, đoán từ gõ sai (en_words.txt, en_chat.txt, en_phrases.txt)
+├── app/             MingKey.exe (Tauri, MIT)
+│   ├── src/
+│   │   ├── hook.rs        hook phím + chuột trên luồng riêng, trạng thái dùng chung, game, chat game
+│   │   ├── popup.rs       hộp gợi ý và báo V/E cạnh chỗ đang gõ
+│   │   ├── hotkey.rs      đọc tên phím tắt và nhận phím tắt
+│   │   ├── tray.rs        icon khay V/E và menu
+│   │   ├── commands.rs    các lệnh giao diện gọi xuống
+│   │   ├── config.rs      %APPDATA%\mingkey\config.toml
+│   │   ├── foreground.rs  cửa sổ đang dùng, toàn màn hình, danh sách ứng dụng
+│   │   ├── elevate.rs     chạy lại bằng quyền admin
+│   │   ├── updater.rs     tự cập nhật qua GitHub Releases
+│   │   └── autostart.rs   khởi động cùng Windows (registry HKCU\…\Run)
+│   ├── ui/            index.html, style.css, app.js (không cần bundler)
+│   └── icons/
+└── scripts/release.ps1   build bộ cài đã ký và đăng GitHub Release
 ```
 
 **Luồng xử lý:** hook `WH_KEYBOARD_LL` bắt phím → `Engine::on_char` đưa phím vào lõi UniKey →
@@ -52,13 +82,16 @@ Lõi nhớ trạng thái từng chữ nên Backspace rồi gõ tiếp vẫn đ�
 | Toàn màn hình | `SHQueryUserNotificationState` trả về `QUNS_RUNNING_D3D_FULL_SCREEN` / `QUNS_BUSY` | `auto_off_fullscreen` |
 | Giữ phím | Phím đang auto-repeat (giữ W để chạy) thì cho đi thẳng | `pass_held_keys` |
 | `w` đứng riêng | Tắt luật `w` → `ư` khi chưa có nguyên âm | `w_standalone` |
+| Chat trong game | Enter mở chat thì bật tiếng Việt, Enter / Esc thì tắt | `game_chat_enter` |
+| Gỡ hook | Trong game gỡ hẳn hook phím và chuột, rời game gắn lại | `unhook_in_game` |
+| Không cập nhật giữa trận | Có bản mới khi đang trong game thì đợi rời game mới cài | `auto_update` |
 | Bật/tắt tay | Phím chuyển Anh/Việt | `toggle_key` |
 
 Cấu hình nằm ở `%APPDATA%\mingkey\config.toml`, tạo tự động lần chạy đầu.
 
 ## Phím chuyển Anh/Việt
 
-Đặt trong `config.toml`, ví dụ `toggle_key = "Ctrl+Shift"`, rồi khởi động lại mingkey.
+Đổi trong tab **Chung** (bấm "Đổi" rồi nhấn tổ hợp), hoặc đặt trong `config.toml`, ví dụ `toggle_key = "Ctrl+Shift"`.
 
 | Kiểu | Ví dụ | Cách bấm |
 |---|---|---|
@@ -71,7 +104,7 @@ Cấu hình nằm ở `%APPDATA%\mingkey\config.toml`, tạo tự động lần 
 - Khi dùng tổ hợp có `Alt`/`Win`, mingkey gửi thêm một phím trống để nhả Alt không mở menu và nhả Win không bật Start.
 - `Alt+Shift` và `Win+Space` trùng phím đổi bàn phím của Windows. Nên tránh, hoặc tắt phím đó trong Settings.
 
-> Một số anti-cheat có thể để ý tới chương trình hook bàn phím và gửi phím giả. Hãy thêm game vào `games` để mingkey đứng yên hoàn toàn khi chơi.
+> Một số anti-cheat (Vanguard, FACEIT…) có thể để ý tới chương trình hook bàn phím và gửi phím giả. Hãy thêm game vào `games` và bật `unhook_in_game` để mingkey không còn hook nào khi chơi.
 
 ## Chạy
 
@@ -89,7 +122,7 @@ cargo build -p mingkey --release
 
 App kiểm tra bản mới 15 giây sau khi mở, rồi cứ 6 tiếng kiểm tra lại. Bạn cũng có thể bấm **Khác → Cập nhật → Kiểm tra**. Nếu có bản mới:
 - Một dòng báo hiện ở đầu cửa sổ. Bấm **Cập nhật ngay** để tải và cài.
-- Nếu bật **Tự cập nhật** (mặc định bật), app tự tải, cài ở chế độ chỉ hiện thanh tiến trình, rồi tự mở lại.
+- Nếu bật **Tự cập nhật** (mặc định bật), app tự tải, cài ở chế độ chỉ hiện thanh tiến trình, rồi tự mở lại. Đang chơi game hoặc dùng ứng dụng toàn màn hình thì app đợi, cứ mỗi phút xem lại, rời game rồi mới cài.
 
 App đọc `latest.json` từ bản phát hành mới nhất trên GitHub (`releases/latest/download/latest.json`). Bộ cài tải về được kiểm tra chữ ký bằng khoá công khai trong `app/tauri.conf.json`, nên chỉ những bản do bạn ký mới cài được.
 
@@ -114,11 +147,14 @@ App đọc `latest.json` từ bản phát hành mới nhất trên GitHub (`rele
 
 - [x] Icon khay hệ thống, ẩn cửa sổ console ở bản release
 - [x] Gõ tắt
-- [ ] Kiểm tra chính tả: không thêm dấu vào từ không phải tiếng Việt (`bus`, `class`...)
-- [ ] Backspace thông minh (hiện tại xoá là bắt đầu từ mới)
-- [ ] Hook chuột: click chuột thì kết thúc từ
+- [x] Kiểm tra chính tả, tự khôi phục từ không phải tiếng Việt (`bus`, `class`...)
+- [x] Backspace thông minh
+- [x] Hook chuột: click chuột thì kết thúc từ
+- [x] Nhớ bật/tắt theo từng ứng dụng
+- [x] Gợi ý từ, đoán từ tiếp theo, tự sửa lỗi gõ, gợi ý tiếng Anh
+- [x] Chat trong game, gỡ hook khi trong game, chạy bằng quyền admin
+- [x] Tự cập nhật (không cài giữa trận game)
 - [ ] Kiểu gõ VNI
-- [ ] Nhớ bật/tắt theo từng ứng dụng
 - [ ] Về lâu dài: IME thật qua Text Services Framework (TSF), game tắt IME nên không cần mẹo
 
 ## Tham khảo

@@ -101,6 +101,10 @@ fn main() {
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 for status in rx {
+                    // Phím bật/tắt gợi ý đổi cấu hình ngay trong hook: giữ bản ở đây khớp theo.
+                    if let Ok(mut cfg) = handle.state::<AppState>().cfg.lock() {
+                        cfg.suggest = status.suggest;
+                    }
                     tray::update(&handle, &status);
                     let _ = handle.emit("status", &status);
                 }
@@ -118,6 +122,12 @@ fn main() {
                 }
             }
         })
-        .run(tauri::generate_context!())
-        .expect("không chạy được MingKey");
+        .build(tauri::generate_context!())
+        .expect("không chạy được MingKey")
+        .run(|_, event| {
+            // Thoát (menu khay, đóng cửa sổ, mở lại bằng quyền admin): lưu thói quen gõ chưa kịp lưu.
+            if let tauri::RunEvent::Exit = event {
+                hook::save_habits_now();
+            }
+        });
 }
