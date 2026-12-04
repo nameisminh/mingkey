@@ -45,6 +45,14 @@ pub struct AppConfig {
     pub show_on_start: bool,
     /// Giao diện: "system", "light" hoặc "dark".
     pub theme: String,
+    /// Gõ xong một từ sai thì tự sửa thành từ đúng ("nhacjccc" → "nhạc", "biern" → "biển").
+    pub auto_correct: bool,
+    /// Hiện hộp gợi ý từ phía trên chỗ đang gõ (Tab chọn từ đầu).
+    pub suggest: bool,
+    /// Chọn gợi ý bằng phím số 1–5 khi đang gõ dở một từ.
+    pub suggest_digits: bool,
+    /// Học từ hay gõ để xếp gợi ý (chỉ lưu từ tiếng Việt có trong từ điển, trên máy này).
+    pub suggest_learn: bool,
     /// Tên file exe (không phân biệt hoa thường) luôn tắt tiếng Việt.
     pub games: Vec<String>,
     /// Gõ tắt: khoá (chữ cái) → nội dung, kích hoạt bằng dấu cách.
@@ -80,6 +88,10 @@ impl Default for AppConfig {
             sound: false,
             show_on_start: false,
             theme: "system".into(),
+            auto_correct: true,
+            suggest: true,
+            suggest_digits: true,
+            suggest_learn: true,
             // Game phổ biến đã có sẵn trong BUILTIN_GAMES; đây là danh sách người dùng tự thêm.
             games: vec!["javaw.exe".into()],
             macros: [("vn", "Việt Nam"), ("ko", "không"), ("dc", "được")]
@@ -153,6 +165,7 @@ impl AppConfig {
             cap_sentence: self.cap_sentence,
             cap_newline: self.cap_newline,
             macros: self.macros.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+            auto_correct: self.auto_correct,
         }
     }
 

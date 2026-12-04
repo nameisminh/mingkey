@@ -134,3 +134,9 @@ pub async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
 pub fn clear_app_modes() {
     hook::clear_app_modes();
 }
+
+/// Xoá thói quen gõ đã học (dùng để xếp gợi ý).
+#[tauri::command]
+pub fn clear_habits() {
+    hook::clear_habits();
+}

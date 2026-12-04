@@ -21,14 +21,14 @@ use std::sync::mpsc::Sender;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
-use mingkey_engine::{Action, Engine};
+use mingkey_engine::{Action, Engine, Habits, Suggestions};
 use serde::Serialize;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
-    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_CAPITAL, VK_ESCAPE, VK_RETURN, VK_SPACE,
+    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_BACK, VK_CAPITAL, VK_ESCAPE, VK_RETURN, VK_SPACE, VK_TAB,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetForegroundWindow, GetMessageW, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT,
@@ -40,6 +40,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::config::{AppConfig, AppModes, Autocomplete, web_spreadsheet};
 use crate::foreground;
 use crate::hotkey::{self, Detector, Hit, Mods};
+use crate::popup;
 
 /// Mã phím ảo chưa được gán (0xE8). Gửi phím này khi chuyển bằng tổ hợp có Alt/Win,
 /// để lúc nhả Alt không mở menu cửa sổ và lúc nhả Win không bật menu Start.
@@ -90,6 +91,25 @@ struct State {
     /// Chế độ Anh/Việt đã dùng ở từng ứng dụng.
     modes: AppModes,
     published: Status,
+    /// Thói quen gõ (từ hay dùng) để xếp gợi ý.
+    habits: Habits,
+    /// Gợi ý đang hiện trên màn hình.
+    shown: Suggestions,
+}
+
+/// Số gợi ý hiện cùng lúc.
+const SUGGEST_COUNT: usize = 5;
+
+fn habits_path() -> std::path::PathBuf {
+    AppConfig::path().with_file_name("habits.txt")
+}
+
+fn load_habits() -> Habits {
+    std::fs::read_to_string(habits_path()).map(|s| Habits::from_text(&s)).unwrap_or_default()
+}
+
+fn save_habits(text: String) {
+    let _ = std::fs::write(habits_path(), text);
 }
 
 fn restore_detector(cfg: &AppConfig) -> Option<Detector> {
@@ -154,6 +174,7 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
         && matches!(wparam.0 as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN)
     {
         CLICKED.store(true, Ordering::Relaxed);
+        popup::hide();
     }
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
@@ -201,7 +222,11 @@ pub fn start(cfg: AppConfig, events: Sender<Status>) {
         layout_other: false,
         modes: AppModes::load(),
         published: Status::default(),
+        habits: load_habits(),
+        shown: Suggestions::default(),
     });
+    popup::start();
+    std::thread::spawn(mingkey_engine::warm_up);
 
     std::thread::Builder::new()
         .name("mingkey-hook".into())
@@ -224,7 +249,7 @@ pub fn start(cfg: AppConfig, events: Sender<Status>) {
 
     std::thread::Builder::new()
         .name("mingkey-poll".into())
-        .spawn(|| loop {
+        .spawn(|| for tick in (0u32..).cycle() {
             // Hỏi Windows ngoài khoá (có thể mất vài mili giây), rồi chỉ khoá để ghi kết quả.
             let hwnd = unsafe { GetForegroundWindow() };
             let exe = foreground::process_name(hwnd).unwrap_or_default();
@@ -234,6 +259,13 @@ pub fn start(cfg: AppConfig, events: Sender<Status>) {
                 st.fullscreen = fullscreen;
                 st.layout_other = layout_other;
                 st.set_foreground(hwnd, exe);
+            }
+            // Lưu thói quen gõ khoảng nửa phút một lần nếu có thay đổi (ghi file ngoài khoá).
+            if tick % 100 == 99 {
+                let text = lock().as_mut().and_then(|st| st.habits.take_dirty().then(|| st.habits.to_text()));
+                if let Some(text) = text {
+                    save_habits(text);
+                }
             }
             std::thread::sleep(POLL);
         })
@@ -247,6 +279,8 @@ pub fn apply_config(cfg: AppConfig) {
         st.toggle = Detector::new(cfg.hotkey());
         st.restore = restore_detector(&cfg);
         st.cfg = cfg;
+        st.shown = Suggestions::default();
+        popup::hide();
         st.update_reason();
         st.publish();
     }
@@ -277,7 +311,14 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         IN_HOOK.set(true);
         // SAFETY: với WH_KEYBOARD_LL, lparam luôn trỏ tới một KBDLLHOOKSTRUCT hợp lệ.
         let kb = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
-        let swallow = lock().as_mut().is_some_and(|st| st.handle(kb, wparam.0 as u32));
+        let msg = wparam.0 as u32;
+        let swallow = lock().as_mut().is_some_and(|st| {
+            let swallow = st.handle(kb, msg);
+            if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN) && !kb.flags.contains(LLKHF_INJECTED) {
+                st.refresh_suggestions();
+            }
+            swallow
+        });
         IN_HOOK.set(false);
         if swallow {
             return LRESULT(1);
@@ -332,6 +373,10 @@ impl State {
         if hwnd.0 as isize != self.last_hwnd {
             self.last_hwnd = hwnd.0 as isize;
             self.engine.reset();
+            if !self.shown.words.is_empty() {
+                self.shown = Suggestions::default();
+                popup::hide();
+            }
         }
         let is_self = SELF_EXE.get().is_some_and(|s| s.eq_ignore_ascii_case(&exe));
         if !exe.is_empty() && !is_self && !exe.eq_ignore_ascii_case("explorer.exe") {
@@ -546,6 +591,20 @@ impl State {
             self.engine.reset();
             return false;
         }
+        // Chọn gợi ý: Tab lấy từ đầu, phím số 1–5 lấy theo số (chỉ khi đang gõ dở một từ).
+        let pick = match vk {
+            v if v == VK_TAB.0 as u32 && !mods.shift => Some(0),
+            0x31..=0x35 | 0x61..=0x65 if !mods.shift && self.cfg.suggest_digits && self.shown.completing => {
+                Some((vk as usize - 1) & 0xF)
+            }
+            _ => None,
+        };
+        if let Some(i) = pick
+            && let Some(word) = self.current_pick(i)
+        {
+            let action = self.engine.accept(&word);
+            return self.apply(action, None);
+        }
         if vk == VK_BACK.0 as u32 {
             let action = self.engine.on_backspace();
             return self.apply(action, None);
@@ -583,6 +642,39 @@ impl State {
         };
         let action = self.engine.on_char(c);
         self.apply(action, None)
+    }
+
+    /// Từ gợi ý thứ `i` đang hiện, nếu nó vẫn đúng với trạng thái hiện tại
+    /// (vừa bấm chuột hay đổi cửa sổ thì gợi ý cũ không còn giá trị).
+    fn current_pick(&self, i: usize) -> Option<String> {
+        let word = self.shown.words.get(i)?;
+        (self.suggestions() == self.shown).then(|| word.clone())
+    }
+
+    fn suggestions(&self) -> Suggestions {
+        if self.cfg.suggest && self.typing_vietnamese() && !self.in_game() {
+            self.engine.suggestions(&self.habits, SUGGEST_COUNT)
+        } else {
+            Suggestions::default()
+        }
+    }
+
+    /// Sau mỗi phím: học từ vừa gõ xong, cập nhật hộp gợi ý nếu có thay đổi.
+    fn refresh_suggestions(&mut self) {
+        if let Some((prev, word)) = self.engine.take_typed()
+            && self.cfg.suggest_learn
+        {
+            self.habits.learn(prev.as_deref(), &word);
+        }
+        let sug = self.suggestions();
+        if sug != self.shown {
+            popup::show(popup::Content {
+                words: sug.words.clone(),
+                numbered: sug.completing && self.cfg.suggest_digits,
+                theme: self.cfg.theme.clone(),
+            });
+            self.shown = sug;
+        }
     }
 
     /// Đang tắt tiếng Việt: chữ đi thẳng; chỉ theo dõi từ đang gõ nếu bật gõ tắt khi tắt tiếng Việt.
@@ -646,6 +738,15 @@ pub fn clear_app_modes() {
         st.modes = AppModes::default();
         st.modes.save();
     }
+}
+
+/// Xoá thói quen gõ đã học.
+pub fn clear_habits() {
+    if let Some(st) = lock().as_mut() {
+        st.habits.clear();
+        st.habits.take_dirty();
+    }
+    save_habits(String::new());
 }
 
 /// Tiếng báo khi chuyển: cao = tiếng Việt, thấp = tiếng Anh. Chạy trên luồng riêng để không chặn phím.

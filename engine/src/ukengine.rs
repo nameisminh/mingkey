@@ -532,6 +532,11 @@ impl UkEngine {
         (start + 1..=self.cur).map(|i| self.render(i)).collect()
     }
 
+    /// MingKey: từ đang gõ không phải tiếng Việt hợp lệ (gõ xong sẽ bị khôi phục phím).
+    pub fn word_invalid(&self) -> bool {
+        self.last_word_is_non_vn()
+    }
+
     /// Phím thô của từ đang gõ.
     pub fn current_keys(&self) -> String {
         let mut start = self.key_cur;

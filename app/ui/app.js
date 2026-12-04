@@ -16,6 +16,7 @@ function mockBackend() {
     vietnamese: true, toggle_key: "Alt+Z", new_tone_style: true, w_standalone: true, spell_check: true, auto_restore: true, cap_sentence: true, cap_newline: true, fix_autocomplete: true, game_chat_enter: true, unhook_in_game: false,
     auto_off_fullscreen: true, pass_held_keys: true, close_to_tray: true, auto_update: true,
     remember_per_app: false, restore_key: "", off_non_us_layout: true, macro_when_off: false, sound: false, show_on_start: false, theme: "system",
+    auto_correct: true, suggest: true, suggest_digits: true, suggest_learn: true,
     games: ["valorant.exe", "cs2.exe", "minecraft.exe"], macros: { dc: "được", ko: "không", vn: "Việt Nam" },
   };
   const status = { vietnamese: true, active: true, reason: "", app: "chrome.exe", last_app: "chrome.exe", hotkey: "Alt+Z" };
@@ -36,6 +37,7 @@ function mockBackend() {
     set_run_as_admin: ({ on }) => { cfg.run_as_admin = on; return structuredClone(cfg); },
     relaunch_as_admin: () => null,
     clear_app_modes: () => null,
+    clear_habits: () => null,
     open_config_folder: () => null,
     config_path: () => "%APPDATA%\\mingkey\\config.toml",
     app_version: () => "0.1.0",
@@ -356,6 +358,11 @@ $("#theme").addEventListener("change", (e) => save({ theme: e.target.value }));
 $("#clearModes").addEventListener("click", async () => {
   await api.invoke("clear_app_modes");
   toast("Đã quên chế độ của mọi ứng dụng");
+});
+$("#clearHabits").addEventListener("click", async () => {
+  if (!confirm("Xoá các từ MingKey đã học từ cách bạn gõ?")) return;
+  await api.invoke("clear_habits");
+  toast("Đã xoá dữ liệu đã học");
 });
 $("#openFolder").addEventListener("click", () => api.invoke("open_config_folder"));
 $("#resetAll").addEventListener("click", async () => {

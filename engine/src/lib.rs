@@ -11,8 +11,10 @@
 //! assert_eq!(e.current(), "việt");
 //! ```
 
+mod dict;
 mod ukengine;
 
+pub use dict::{Habits, warm_up};
 use std::collections::HashMap;
 use ukengine::{Options, UkEngine, WORD_BREAK};
 
@@ -34,6 +36,8 @@ pub struct Config {
     /// Gõ tắt: gõ khoá (chỉ chữ cái) rồi dấu cách → thay bằng nội dung.
     /// Ví dụ `"vn" → "Việt Nam"`.
     pub macros: HashMap<String, String>,
+    /// Gõ xong một từ sai thì sửa thành từ tiếng Việt gần nhất ("nhacjccc" → "nhạc", "biern" → "biển").
+    pub auto_correct: bool,
 }
 
 impl Default for Config {
@@ -46,8 +50,18 @@ impl Default for Config {
             cap_sentence: false,
             cap_newline: false,
             macros: HashMap::new(),
+            auto_correct: true,
         }
     }
+}
+
+/// Gợi ý để hiện cho người dùng.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Suggestions {
+    /// Các từ, đã viết hoa theo chữ đang gõ.
+    pub words: Vec<String>,
+    /// `true`: gợi ý cho từ đang gõ dở; `false`: đoán từ tiếp theo (chưa gõ gì).
+    pub completing: bool,
 }
 
 impl Config {
@@ -82,12 +96,97 @@ pub struct Engine {
     skip_word: bool,
     /// Từ đang gõ khi tắt tiếng Việt (để gõ tắt vẫn chạy).
     plain: String,
+    /// Từ vừa gõ xong (trong từ điển), để đoán từ tiếp theo.
+    prev: Option<String>,
+    /// Cặp (từ trước, từ vừa gõ xong) chờ ứng dụng lấy để học thói quen.
+    typed: Option<(Option<String>, String)>,
 }
 
 impl Engine {
     pub fn new(config: Config) -> Self {
         let uk = UkEngine::new(config.options());
-        Engine { config, uk, sentence_end: false, pending_cap: false, skip_word: false, plain: String::new() }
+        Engine {
+            config,
+            uk,
+            sentence_end: false,
+            pending_cap: false,
+            skip_word: false,
+            plain: String::new(),
+            prev: None,
+            typed: None,
+        }
+    }
+
+    /// Lấy từ vừa gõ xong (và từ đứng trước nó) để học thói quen.
+    pub fn take_typed(&mut self) -> Option<(Option<String>, String)> {
+        self.typed.take()
+    }
+
+    /// Kết thúc từ `word` (đang hiện trên màn hình) bằng ký tự `brk`.
+    fn commit(&mut self, word: Option<String>, brk: Option<char>) {
+        let word = word.filter(|w| dict::known(w)).map(|w| w.to_lowercase());
+        if let Some(w) = &word {
+            self.typed = Some((self.prev.clone(), w.clone()));
+        }
+        // Qua dấu câu (trừ dấu phẩy) thì không đoán nối tiếp nữa.
+        self.prev = if matches!(brk, Some(' ' | ',')) { word } else { None };
+    }
+
+    /// Từ sửa cho từ sai đang gõ, đã viết hoa theo phím gõ.
+    fn correction(&self) -> Option<String> {
+        if !self.config.auto_correct || self.skip_word || !self.uk.word_invalid() {
+            return None;
+        }
+        let keys = self.uk.current_keys();
+        let word = dict::correct(&keys)?;
+        Some(dict::match_case(&self.render(word), &keys))
+    }
+
+    /// Viết từ trong từ điển theo kiểu đặt dấu đang dùng (hoà / hòa).
+    fn render(&self, word: &str) -> String {
+        let Some(keys) = dict::to_telex(word) else { return word.to_string() };
+        let cfg = Config {
+            new_tone_style: self.config.new_tone_style,
+            w_standalone: true,
+            spell_check: true,
+            auto_restore: false,
+            cap_sentence: false,
+            cap_newline: false,
+            macros: HashMap::new(),
+            auto_correct: false,
+        };
+        transform(&keys.chars().collect::<Vec<_>>(), &cfg)
+    }
+
+    /// Gợi ý: các từ hợp với phần đang gõ, hoặc (chưa gõ gì) các từ hay theo sau từ vừa gõ.
+    pub fn suggestions(&self, habits: &Habits, n: usize) -> Suggestions {
+        if self.skip_word {
+            return Suggestions::default();
+        }
+        let shown = self.current();
+        if shown.is_empty() {
+            let Some(prev) = &self.prev else { return Suggestions::default() };
+            let like = if self.pending_cap { "A" } else { "a" };
+            let words = habits.predict(prev, n).into_iter().map(|w| dict::match_case(&self.render(w), like)).collect();
+            return Suggestions { words, completing: false };
+        }
+        let words = habits
+            .complete(&shown, self.prev.as_deref(), n)
+            .into_iter()
+            .map(|w| dict::match_case(&self.render(w), &shown))
+            .collect();
+        Suggestions { words, completing: true }
+    }
+
+    /// Chọn một gợi ý: thay từ đang gõ (nếu có) bằng `word` và một dấu cách.
+    pub fn accept(&mut self, word: &str) -> Action {
+        let backspaces = self.current().chars().count();
+        self.uk.reset();
+        self.skip_word = false;
+        self.pending_cap = false;
+        self.sentence_end = false;
+        self.commit(Some(word.to_string()), Some(' '));
+        Action::Replace { backspaces, text: format!("{word} ") }
     }
 
     /// Chữ đang hiển thị của từ hiện tại.
@@ -102,6 +201,7 @@ impl Engine {
         self.pending_cap = false;
         self.skip_word = false;
         self.plain.clear();
+        self.prev = None;
     }
 
     /// Xuống dòng (Enter): bắt đầu từ mới, chữ đầu dòng sẽ viết hoa nếu bật `cap_newline`.
@@ -114,6 +214,9 @@ impl Engine {
     pub fn on_backspace(&mut self) -> Action {
         self.sentence_end = false;
         self.pending_cap = false;
+        if self.current().is_empty() {
+            self.prev = None;
+        }
         to_action(self.uk.process_backspace(), None)
     }
 
@@ -161,6 +264,7 @@ impl Engine {
         self.track_punct(Some(c));
         if std::mem::take(&mut self.skip_word) {
             self.uk.reset();
+            self.prev = None;
             return Action::Pass;
         }
         if c == ' '
@@ -168,13 +272,31 @@ impl Engine {
         {
             let backspaces = self.current().chars().count();
             self.uk.reset();
+            self.prev = None;
             return Action::Replace { backspaces, text: format!("{text} ") };
         }
         if !WORD_BREAK.contains(&c) {
             self.uk.reset();
+            self.prev = None;
             return Action::Pass;
         }
-        to_action(self.uk.process(c), Some(c))
+        let shown = self.current();
+        if shown.is_empty() {
+            if c != ' ' {
+                self.prev = None;
+            }
+            return to_action(self.uk.process(c), Some(c));
+        }
+        if let Some(fix) = self.correction() {
+            self.uk.reset();
+            let action = Action::Replace { backspaces: shown.chars().count(), text: format!("{fix}{c}") };
+            self.commit(Some(fix), Some(c));
+            return action;
+        }
+        let valid = !self.uk.word_invalid();
+        let action = to_action(self.uk.process(c), Some(c));
+        self.commit(valid.then_some(shown), Some(c));
+        action
     }
 
     /// Kết thúc từ bằng một phím ngoài chữ cái (dấu câu, số...). `c`: ký tự nếu biết.
@@ -184,9 +306,19 @@ impl Engine {
         self.track_punct(c);
         if std::mem::take(&mut self.skip_word) {
             self.uk.reset();
+            self.prev = None;
             return Action::Pass;
         }
         self.uk.opts = self.config.options();
+        let shown = self.current();
+        if let Some(fix) = self.correction() {
+            self.uk.reset();
+            let action = Action::Replace { backspaces: shown.chars().count(), text: fix.clone() };
+            self.commit(Some(fix), c);
+            return action;
+        }
+        let valid = !self.uk.word_invalid();
+        self.commit((valid && !shown.is_empty()).then_some(shown), c);
         let action = match self.uk.process(' ') {
             Some((backspaces, mut text)) if text.ends_with(' ') => {
                 text.pop();
@@ -549,6 +681,78 @@ mod tests {
     }
 
     #[test]
+    fn auto_correct() {
+        for (raw, want) in [
+            ("nhacjccc ", "nhạc "), ("biern ", "biển "), ("Thuongf ", "Thường "), ("nguoif,", "người,"),
+            ("duocj ", "được "), ("vieejtt ", "việt "), ("tiengs nhacjc ", "tiếng nhạc "),
+            ("windows ", "windows "), ("hello ", "hello "), ("bien ", "bien "), ("class ", "class "),
+        ] {
+            assert_eq!(t(raw), want, "{raw}");
+        }
+        let cfg = Config { auto_correct: false, ..Config::default() };
+        assert_eq!(transform(&"biern ".chars().collect::<Vec<_>>(), &cfg), "biern ");
+        // Dấu câu qua on_word_break: thay từ, ứng dụng tự gửi lại phím dấu câu.
+        let mut e = Engine::new(Config::default());
+        for c in "biern".chars() {
+            e.on_char(c);
+        }
+        assert_eq!(e.on_word_break(Some('.')), Action::Replace { backspaces: 4, text: "biển".into() });
+    }
+
+    /// Mọi từ trong từ điển phải gõ ra được bằng Telex (bắt lỗi chính tả trong danh sách từ).
+    #[test]
+    fn dictionary_words_are_typeable() {
+        let e = Engine::new(Config { new_tone_style: false, ..Config::default() });
+        let bad: Vec<String> = dict::all_words()
+            .filter(|w| dict::to_telex(&e.render(w)) != dict::to_telex(w))
+            .map(|w| format!("{w} → {}", e.render(w)))
+            .collect();
+        assert!(bad.is_empty(), "{bad:?}");
+    }
+
+    #[test]
+    fn suggest_and_accept() {
+        let h = Habits::default();
+        let mut e = Engine::new(Config::default());
+        let mut s = String::new();
+        for c in "Trw".chars() {
+            let a = e.on_char(c);
+            screen(&mut e, &mut s, a, Some(c));
+        }
+        assert_eq!(s, "Trư");
+        let sug = e.suggestions(&h, 5);
+        assert!(sug.completing);
+        assert_eq!(sug.words[0], "Trước");
+        let a = e.accept(&sug.words[0]);
+        screen(&mut e, &mut s, a, None);
+        assert_eq!(s, "Trước ");
+        assert_eq!(e.take_typed(), Some((None, "trước".into())));
+        // Chưa gõ gì: đoán từ tiếp theo.
+        for c in "vieetj ".chars() {
+            let a = e.on_char(c);
+            screen(&mut e, &mut s, a, Some(c));
+        }
+        let sug = e.suggestions(&h, 3);
+        assert!(!sug.completing);
+        assert!(sug.words.contains(&"nam".to_string()), "{sug:?}");
+        let a = e.accept("nam");
+        screen(&mut e, &mut s, a, None);
+        assert_eq!(s, "Trước việt nam ");
+        // Kiểu đặt dấu mới.
+        let mut e = Engine::new(Config::default());
+        for c in "hoa".chars() {
+            e.on_char(c);
+        }
+        let sug = e.suggestions(&h, 10);
+        assert!(sug.words.contains(&"hoà".to_string()), "{sug:?}");
+        // Sau dấu chấm không đoán tiếp.
+        for c in "f. ".chars() {
+            e.on_char(c);
+        }
+        assert_eq!(e.suggestions(&h, 3), Suggestions::default());
+    }
+
+    #[test]
     fn engine_actions() {
         let mut e = Engine::new(Config::default());
         assert_eq!(e.on_char('a'), Action::Pass);
@@ -559,5 +763,3 @@ mod tests {
         assert_eq!(e.current(), "");
     }
 }
-
-

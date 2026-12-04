@@ -13,6 +13,7 @@ mod elevate;
 mod foreground;
 mod hook;
 mod hotkey;
+mod popup;
 mod tray;
 mod updater;
 
@@ -83,6 +84,7 @@ fn main() {
             commands::set_run_as_admin,
             commands::relaunch_as_admin,
             commands::clear_app_modes,
+            commands::clear_habits,
             commands::open_config_folder,
             commands::config_path,
             commands::app_version,
