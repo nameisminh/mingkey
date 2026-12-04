@@ -331,6 +331,11 @@ impl Habits {
         self.en.get(&i).copied().unwrap_or(0)
     }
 
+    /// Số lần người dùng đã gõ từ này.
+    pub(crate) fn count(&self, word: &str) -> u32 {
+        lexicon().find(word).and_then(|i| self.words.get(&i).copied()).unwrap_or(0)
+    }
+
     /// `word` hợp với từ đứng trước `prev`: cặp có sẵn trong từ điển, hoặc người dùng từng gõ.
     pub(crate) fn fits(&self, prev: &str, word: &str) -> bool {
         let lx = lexicon();

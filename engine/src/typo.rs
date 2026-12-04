@@ -9,15 +9,16 @@ use std::collections::HashMap;
 /// Ba hàng phím QWERTY và độ lệch của mỗi hàng (hàng dưới thụt vào so với hàng trên).
 const ROWS: [(&str, f32); 3] = [("qwertyuiop", 0.0), ("asdfghjkl", 0.3), ("zxcvbnm", 0.8)];
 
-/// Phím dấu thanh của Telex và `w`: đổi sang những phím này là đổi hẳn nghĩa, nên tốn hơn.
-const MARK_KEYS: &str = "sfrxjw";
+/// Phím dấu thanh của Telex: đổi sang những phím này là đổi hẳn thanh của từ, nên tốn hơn.
+/// `w` (ư, ơ, ă) không nằm đây: gõ `e` thay vì `w` ("huoengs" → hướng) là lỗi rất hay gặp.
+const MARK_KEYS: &str = "sfrxj";
 
 /// Từ lóng / viết tắt hay dùng khi chat: không bao giờ tự sửa.
 const SLANG: &[&str] = &[
     "ko", "kh", "hok", "hong", "khum", "hum", "bik", "bit", "thik", "zui", "zay", "zậy", "dzay", "dc", "vs", "mk",
     "ok", "oke", "okie", "okela", "ui", "uh", "um", "uk", "hix", "huhu", "hihi", "hehe", "haha", "kaka", "keke",
     "vk", "ck", "ny", "ae", "mn", "ib", "rep", "bro", "sis", "lol", "omg", "btw", "imo", "noob", "afk", "irl",
-    "tbh", "idk", "xd", "xdd", "ez", "gg", "ggwp", "wp", "kkk", "hmm", "brb", "lmao", "nope", "yep", "yeah",
+    "tbh", "idk", "xd", "xdd", "ez", "gg", "ggwp", "wp", "kkk", "hmm", "brb", "lmao", "nope", "yep", "yeah", "elo", "mmr", "op", "ult", "gl", "hf",
 ];
 
 /// Chi phí tối đa để tự sửa (không hỏi). Lỗi tốn hơn chỉ hiện trong hộp gợi ý.

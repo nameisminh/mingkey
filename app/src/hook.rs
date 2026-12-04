@@ -95,8 +95,6 @@ struct State {
     /// Chế độ Anh/Việt đã dùng ở từng ứng dụng.
     modes: AppModes,
     published: Status,
-    /// Thói quen gõ (từ hay dùng) để xếp gợi ý.
-    habits: Habits,
     /// Gợi ý đang hiện trên màn hình.
     shown: Suggestions,
     /// Ô đang nhập là ô mật khẩu (luồng theo dõi hỏi UI Automation): không gợi ý, không học.
@@ -220,6 +218,7 @@ pub fn start(cfg: AppConfig, events: Sender<Status>) {
     let (habits, typos) = load_habits();
     let mut engine = Engine::new(cfg.engine_config());
     engine.typos = typos;
+    engine.habits = habits;
     *lock() = Some(State {
         engine,
         vietnamese: cfg.vietnamese,
@@ -239,7 +238,6 @@ pub fn start(cfg: AppConfig, events: Sender<Status>) {
         layout_other: false,
         modes: AppModes::load(),
         published: Status::default(),
-        habits,
         shown: Suggestions::default(),
         password: false,
         last_key: Instant::now(),
@@ -300,10 +298,12 @@ pub fn start(cfg: AppConfig, events: Sender<Status>) {
 /// Áp cấu hình mới ngay lập tức (giữ nguyên trạng thái bật/tắt hiện tại).
 pub fn apply_config(cfg: AppConfig) {
     if let Some(st) = lock().as_mut() {
-        // Giữ lỗi gõ đã học khi dựng lại engine theo cấu hình mới.
+        // Giữ thói quen và lỗi gõ đã học khi dựng lại engine theo cấu hình mới.
+        let habits = std::mem::take(&mut st.engine.habits);
         let typos = std::mem::take(&mut st.engine.typos);
         st.engine = Engine::new(cfg.engine_config());
         st.engine.typos = typos;
+        st.engine.habits = habits;
         st.toggle = Detector::new(cfg.hotkey());
         st.restore = restore_detector(&cfg);
         st.suggest_key = suggest_detector(&cfg);
@@ -776,10 +776,10 @@ impl State {
 
     fn suggestions(&self) -> Suggestions {
         if self.english_suggest() && !self.in_password() {
-            return self.engine.suggestions(&self.habits, SUGGEST_COUNT);
+            return self.engine.suggestions(&self.engine.habits, SUGGEST_COUNT);
         }
         if self.cfg.suggest && self.typing_vietnamese() && !self.in_game() && !self.in_password() {
-            self.engine.suggestions(&self.habits, SUGGEST_COUNT)
+            self.engine.suggestions(&self.engine.habits, SUGGEST_COUNT)
         } else {
             Suggestions::default()
         }
@@ -791,13 +791,13 @@ impl State {
             && self.cfg.suggest_learn
             && !self.in_password()
         {
-            self.habits.learn_en(prev.as_deref(), &word);
+            self.engine.habits.learn_en(prev.as_deref(), &word);
         }
         if let Some((prev, word)) = self.engine.take_typed()
             && self.cfg.suggest_learn
             && !self.in_password()
         {
-            self.habits.learn(prev.as_deref(), &word);
+            self.engine.habits.learn(prev.as_deref(), &word);
         }
         let sug = self.suggestions();
         if sug != self.shown {
@@ -897,8 +897,8 @@ pub fn clear_app_modes() {
 pub fn save_habits_now() {
     // Thói quen gõ và lỗi gõ đã học lưu chung một file.
     let text = lock().as_mut().and_then(|st| {
-        let dirty = st.habits.take_dirty() | st.engine.typos.take_dirty();
-        dirty.then(|| st.habits.to_text() + &st.engine.typos.to_text())
+        let dirty = st.engine.habits.take_dirty() | st.engine.typos.take_dirty();
+        dirty.then(|| st.engine.habits.to_text() + &st.engine.typos.to_text())
     });
     if let Some(text) = text {
         save_habits(text);
@@ -908,8 +908,8 @@ pub fn save_habits_now() {
 /// Xoá thói quen gõ đã học.
 pub fn clear_habits() {
     if let Some(st) = lock().as_mut() {
-        st.habits.clear();
-        st.habits.take_dirty();
+        st.engine.habits.clear();
+        st.engine.habits.take_dirty();
         st.engine.typos.clear();
         st.engine.typos.take_dirty();
     }

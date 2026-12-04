@@ -114,6 +114,8 @@ pub struct Engine {
     typed: Option<(Option<String>, String)>,
     /// Vừa tự sửa một từ: (số ký tự đang hiện sau khi sửa, chữ gốc). Backspace ngay sau đó trả lại chữ gốc.
     undo: Option<(usize, String, Option<Edit>)>,
+    /// Thói quen gõ (từ hay dùng): xếp gợi ý, và khi tự sửa còn phân vân thì chọn từ hay gõ.
+    pub habits: Habits,
     /// Lỗi gõ người dùng hay mắc (học dần), dùng để tự sửa và gợi ý.
     pub typos: Typos,
     /// Phím của từ đang gõ ngay trước lần Backspace đầu tiên: so với chữ gõ lại để học lỗi.
@@ -137,6 +139,7 @@ impl Engine {
             prev: None,
             typed: None,
             undo: None,
+            habits: Habits::default(),
             typos: Typos::default(),
             before_fix: None,
             prev_en: None,
@@ -258,14 +261,20 @@ impl Engine {
         let mut out: Vec<(String, Edit, u32, usize)> = Vec::new();
         for (variant, edit, cost) in self.typos.variants(&k, max) {
             let word = transform(&variant.chars().collect::<Vec<_>>(), &cfg);
-            let Some(rank) = dict::common_rank(&word) else { continue };
+            // Từ thông dụng, hoặc từ chính người dùng hay gõ (dù ít thông dụng, vd. "sung").
+            let rank = match dict::common_rank(&word) {
+                Some(r) => r,
+                None if self.habits.count(&word) > 0 => usize::MAX / 8,
+                None => continue,
+            };
             match out.iter_mut().find(|c| c.0 == word) {
                 Some(c) if (cost, rank) < (c.2, c.3) => *c = (word, edit, cost, rank),
                 Some(_) => {}
                 None => out.push((word, edit, cost, rank)),
             }
         }
-        out.sort_by_key(|c| (c.2, c.3));
+        // Cùng chi phí: từ người dùng hay gõ đứng trước, rồi tới từ thông dụng hơn.
+        out.sort_by_key(|c| (c.2, std::cmp::Reverse(self.habits.count(&c.0)), c.3));
         out
     }
 
@@ -278,7 +287,10 @@ impl Engine {
         let best = c.first()?;
         let sure = match c.get(1) {
             None => true,
-            Some(next) => next.2 > best.2 || best.3 * 5 < next.3,
+            Some(next) => {
+                let (mine, theirs) = (self.habits.count(&best.0), self.habits.count(&next.0));
+                next.2 > best.2 || mine >= theirs * 2 + 2 || (theirs == 0 && best.3 * 5 < next.3)
+            }
         };
         sure.then(|| (best.0.clone(), best.1))
     }
@@ -1009,8 +1021,10 @@ mod tests {
         for (raw, want) in [
             ("koa ", "khoa "), ("trongg ", "trong "), ("hnaan ", "nhân "), ("tronh ", "trong "),
             ("khoong ", "không "), ("dduowcj ", "được "), ("nhaan ", "nhân "),
+            // Gõ e thay vì w (ư, ơ): e và w nằm sát nhau.
+            ("huoengs ", "hướng "), ("truoengf ", "trường "), ("phuoeng ", "phương "),
             // Để nguyên: từ lóng, tiếng Anh, từ đúng chính tả, quá ngắn.
-            ("ko ", "ko "), ("hok ", "hok "), ("class ", "class "), ("nam ", "nam "), ("hello ", "hello "), ("zbc ", "zbc "), ("lol ", "lol "),
+            ("ko ", "ko "), ("hok ", "hok "), ("class ", "class "), ("nam ", "nam "), ("hello ", "hello "), ("zbc ", "zbc "), ("lol ", "lol "), ("elo ", "elo "),
         ] {
             assert_eq!(t(raw), want, "{raw}");
         }
@@ -1055,6 +1069,17 @@ mod tests {
         let mut e = Engine::new(Config { learn_typos: false, ..Config::default() });
         type_keys(&mut e, "tronh<g ");
         assert!(e.typos.top(5).is_empty());
+    }
+
+    #[test]
+    fn prefers_words_you_type() {
+        // "sunh": sinh (thông dụng hơn) hay sung (h thay vì g)? Người hay gõ "sung" thì ra sung.
+        assert_eq!(t("sunh "), "sinh ");
+        let mut e = Engine::new(Config::default());
+        for _ in 0..3 {
+            e.habits.learn(None, "sung");
+        }
+        assert_eq!(type_keys(&mut e, "sunh "), "sung ");
     }
 
     #[test]
