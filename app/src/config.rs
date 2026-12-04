@@ -196,6 +196,7 @@ impl AppConfig {
             auto_correct: self.auto_correct,
             keep_words: self.keep_words.iter().map(|w| w.to_ascii_lowercase()).collect(),
             english: self.suggest_en,
+            learn_typos: self.suggest_learn,
         }
     }
 

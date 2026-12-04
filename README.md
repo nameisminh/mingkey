@@ -8,6 +8,8 @@ Bộ gõ tiếng Việt viết bằng Rust cho Windows, **tự tắt khi chơi g
 - Lõi UniKey dịch sang Rust: Telex, đặt dấu kiểu mới / cũ, Backspace rồi gõ tiếp vẫn đặt dấu đúng.
 - **Kiểm tra chính tả** và **tự khôi phục**: gõ xong từ không phải tiếng Việt thì trả lại đúng phím đã gõ (`windows` không thành `ưindows`). Danh sách `keep_words` cho những từ luôn giữ nguyên (`rust`).
 - **Tự sửa lỗi gõ** khi kết thúc từ: `nhacjccc` → `nhạc`, `biern` → `biển`.
+- **Sửa lỗi bàn phím**: bấm nhầm phím bên cạnh (`n`↔`m`, `h`↔`j`), thừa một phím (`trongg`), thiếu một phím (`koa` → khoa), đảo hai phím (`hnaan` → nhân). Chỉ sửa khi chắc chắn; không bao giờ đụng tới từ tiếng Anh, từ lóng (`ko`, `hok`, `lol`) hay từ trong `keep_words`. Xoá ngay sau khi sửa để giữ chữ gốc.
+- **Học lỗi riêng của bạn**: mỗi lần bạn xoá rồi gõ lại cho đúng, hoặc giữ một từ đã được sửa, MingKey nhớ lỗi đó (vd. "thiếu h") và lần sau sửa mạnh tay hơn. Xem ở **Gợi ý từ → Lỗi gõ hay gặp**. Lỗi gõ ra một từ có nghĩa khác (`mam` thay vì `nam`) thì không tự sửa, chỉ đưa từ hợp với từ đứng trước lên đầu hộp gợi ý.
 - **Phím phục hồi từ** (vd. `Ctrl+Space`): đổi từ đang gõ về đúng các phím đã bấm.
 - Tự viết hoa đầu câu / đầu dòng; sửa lỗi xoá chữ ở ô có gợi ý tự động (Excel, thanh địa chỉ trình duyệt).
 - Click chuột là kết thúc từ, không sửa nhầm vào chữ cũ.
@@ -43,7 +45,8 @@ mingkey/
 │       ├── ukengine.rs    lõi UniKey dịch sang Rust (Telex, kiểm tra chính tả, khôi phục phím)
 │       ├── lib.rs         Engine: phím vào → Pass / Replace, gõ tắt, tự sửa, gợi ý
 │       ├── dict.rs        từ điển tiếng Việt, đoán từ tiếp theo, thói quen gõ (words.txt, phrases.txt)
-│       └── en.rs          gợi ý tiếng Anh, đoán từ gõ sai (en_words.txt, en_chat.txt, en_phrases.txt)
+│       ├── en.rs          gợi ý tiếng Anh, đoán từ gõ sai (en_words.txt, en_chat.txt, en_phrases.txt)
+│       └── typo.rs        lỗi bàn phím (phím kề, thừa, thiếu, đảo) và lỗi riêng đã học
 ├── app/             MingKey.exe (Tauri, MIT)
 │   ├── src/
 │   │   ├── hook.rs        hook phím + chuột trên luồng riêng, trạng thái dùng chung, game, chat game

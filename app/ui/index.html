@@ -34,7 +34,7 @@
           <label class="row"><div class="t">Gõ w ra ư<small>wf → ừ, tw → tư</small></div><span class="sw"><input type="checkbox" data-cfg="w_standalone"><span></span></span></label>
           <label class="row"><div class="t">Kiểm tra chính tả<small>Từ không phải tiếng Việt thì không bỏ dấu</small></div><span class="sw"><input type="checkbox" data-cfg="spell_check"><span></span></span></label>
           <label class="row"><div class="t">Tự khôi phục từ sai<small>windows không thành ưindows</small></div><span class="sw"><input type="checkbox" data-cfg="auto_restore"><span></span></span></label>
-          <label class="row"><div class="t">Tự sửa từ gõ sai<small>nhacjccc → nhạc, biern → biển, thuongf → thường</small></div><span class="sw"><input type="checkbox" data-cfg="auto_correct"><span></span></span></label>
+          <label class="row"><div class="t">Tự sửa từ gõ sai<small>nhacjccc → nhạc, biern → biển. Bấm nhầm phím bên cạnh, thừa, thiếu hay đảo chữ: koa → khoa, trongg → trong, hnaan → nhân. Xoá ngay sau khi sửa để giữ chữ gốc</small></div><span class="sw"><input type="checkbox" data-cfg="auto_correct"><span></span></span></label>
           <label class="row"><div class="t">Viết hoa đầu câu<small>Sau dấu . ! ? và dấu cách</small></div><span class="sw"><input type="checkbox" data-cfg="cap_sentence"><span></span></span></label>
           <label class="row"><div class="t">Viết hoa đầu dòng<small>Sau khi bấm Enter xuống dòng</small></div><span class="sw"><input type="checkbox" data-cfg="cap_newline"><span></span></span></label>
           <label class="row"><div class="t">Sửa lỗi ô gợi ý tự động<small>Excel, Outlook, LibreOffice, WPS, thanh địa chỉ Chrome/Edge, Google Sheets</small></div><span class="sw"><input type="checkbox" data-cfg="fix_autocomplete"><span></span></span></label>
@@ -50,7 +50,8 @@
           <label class="row"><div class="t">Hiện gợi ý khi gõ<small>Hộp nhỏ phía trên chỗ đang gõ: gõ tr → trong, trên, trước... Gõ xong một từ thì đoán từ tiếp theo. Tab chọn từ đầu</small></div><span class="sw"><input type="checkbox" data-cfg="suggest"><span></span></span></label>
           <label class="row"><div class="t">Gợi ý từ tiếng Anh<small>Ưu tiên từ hay dùng khi chat: th → thanks, so → sorry. Đoán từ tiếp theo: thank → you, good → morning. Sửa cả từ gõ sai: recieve → receive. Chạy cả khi đang bật tiếng Việt. Không hiện trong VS Code, terminal</small></div><span class="sw"><input type="checkbox" data-cfg="suggest_en"><span></span></span></label>
           <label class="row"><div class="t">Chọn gợi ý bằng phím số<small>Đang gõ dở một từ thì 1–5 chọn từ theo số. Tắt nếu hay gõ chữ liền số (vd. tên đăng nhập)</small></div><span class="sw"><input type="checkbox" data-cfg="suggest_digits"><span></span></span></label>
-          <label class="row"><div class="t">Học thói quen gõ<small>Từ hay gõ được xếp lên đầu. Chỉ ghi từ tiếng Việt có trong từ điển, lưu trên máy này</small></div><span class="sw"><input type="checkbox" data-cfg="suggest_learn"><span></span></span></label>
+          <label class="row"><div class="t">Học thói quen gõ<small>Từ hay gõ được xếp lên đầu, và nhớ các lỗi bạn hay gõ nhầm (xoá rồi gõ lại) để sửa đúng hơn. Lưu trên máy này, không học ở ô mật khẩu</small></div><span class="sw"><input type="checkbox" data-cfg="suggest_learn"><span></span></span></label>
+          <div class="row"><div class="t">Lỗi gõ hay gặp<small id="typoList">Chưa có</small></div><button class="btn" id="typoRefresh">Xem</button></div>
           <div class="row"><div class="t">Xoá dữ liệu đã học</div><button class="btn" id="clearHabits">Xoá</button></div>
         </div>
       </div>

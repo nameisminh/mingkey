@@ -1340,6 +1340,11 @@ impl UkEngine {
                 }
                 complex_event
             }
+            // Phụ âm trước không có trong tiếng Việt (vd. "z" đứng đầu: "zbc"): cả từ không phải tiếng Việt.
+            Form::C | Form::Vc | Form::Cvc if prev.seq == NIL => {
+                self.set_form(cur, Form::NonVn, -1, -1, -1);
+                false
+            }
             Form::C | Form::Vc | Form::Cvc => {
                 let c = prev.seq;
                 let info = &CSEQ[c as usize];

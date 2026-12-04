@@ -38,6 +38,7 @@ function mockBackend() {
     relaunch_as_admin: () => null,
     clear_app_modes: () => null,
     clear_habits: () => null,
+    typo_profile: () => [["n → m", 5], ["thiếu h", 3], ["hn → nh", 2]],
     open_config_folder: () => null,
     config_path: () => "%APPDATA%\\mingkey\\config.toml",
     app_version: () => "0.1.0",
@@ -429,11 +430,21 @@ $("#clearModes").addEventListener("click", async () => {
   await api.invoke("clear_app_modes");
   toast("Đã quên chế độ của mọi ứng dụng");
 });
+// Lỗi gõ đã học: "n → m ×5 · thiếu h ×3".
+async function renderTypos() {
+  const list = await api.invoke("typo_profile");
+  $("#typoList").textContent = list.length
+    ? list.map(([e, n]) => `${e} ×${n}`).join(" · ")
+    : "Chưa có. MingKey học khi bạn xoá rồi gõ lại cho đúng";
+}
+$("#typoRefresh").addEventListener("click", renderTypos);
 $("#clearHabits").addEventListener("click", async () => {
-  if (!confirm("Xoá các từ MingKey đã học từ cách bạn gõ?")) return;
+  if (!confirm("Xoá các từ và lỗi gõ MingKey đã học từ cách bạn gõ?")) return;
   await api.invoke("clear_habits");
+  renderTypos();
   toast("Đã xoá dữ liệu đã học");
 });
+renderTypos();
 $("#openFolder").addEventListener("click", () => api.invoke("open_config_folder"));
 $("#resetAll").addEventListener("click", async () => {
   if (!confirm("Đưa mọi cài đặt về mặc định?")) return;

@@ -85,6 +85,7 @@ fn main() {
             commands::relaunch_as_admin,
             commands::clear_app_modes,
             commands::clear_habits,
+            commands::typo_profile,
             commands::open_config_folder,
             commands::config_path,
             commands::app_version,

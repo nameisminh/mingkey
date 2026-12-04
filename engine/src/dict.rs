@@ -217,6 +217,12 @@ pub fn known(word: &str) -> bool {
     lexicon().find(word).is_some()
 }
 
+/// Thứ hạng của từ thông dụng (nhỏ = hay dùng hơn); `None` nếu không phải từ thông dụng.
+pub(crate) fn common_rank(word: &str) -> Option<usize> {
+    let lx = lexicon();
+    lx.find(word).filter(|&i| i < lx.common)
+}
+
 /// Tất cả từ trong từ điển (để kiểm tra).
 #[cfg(test)]
 pub(crate) fn all_words() -> impl Iterator<Item = &'static str> {
@@ -323,6 +329,13 @@ impl Habits {
     /// Số lần đã gõ từ tiếng Anh thứ `i`.
     pub(crate) fn en_count(&self, i: usize) -> u32 {
         self.en.get(&i).copied().unwrap_or(0)
+    }
+
+    /// `word` hợp với từ đứng trước `prev`: cặp có sẵn trong từ điển, hoặc người dùng từng gõ.
+    pub(crate) fn fits(&self, prev: &str, word: &str) -> bool {
+        let lx = lexicon();
+        let (Some(p), Some(w)) = (lx.find(prev), lx.find(word)) else { return false };
+        lx.follows(p, w) || self.pairs.contains_key(&(p, w))
     }
 
     /// Có thay đổi chưa lưu (và đánh dấu là đã lưu).

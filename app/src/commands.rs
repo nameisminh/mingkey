@@ -140,3 +140,9 @@ pub fn clear_app_modes() {
 pub fn clear_habits() {
     hook::clear_habits();
 }
+
+/// Các lỗi gõ đã học (hiện trong phần Gợi ý từ).
+#[tauri::command]
+pub fn typo_profile() -> Vec<(String, u32)> {
+    hook::typo_profile()
+}

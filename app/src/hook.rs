@@ -21,7 +21,7 @@ use std::sync::mpsc::Sender;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
-use mingkey_engine::{Action, Engine, Habits, Suggestions};
+use mingkey_engine::{Action, Engine, Habits, Suggestions, Typos};
 use serde::Serialize;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -112,8 +112,9 @@ fn habits_path() -> std::path::PathBuf {
     AppConfig::path().with_file_name("habits.txt")
 }
 
-fn load_habits() -> Habits {
-    std::fs::read_to_string(habits_path()).map(|s| Habits::from_text(&s)).unwrap_or_default()
+fn load_habits() -> (Habits, Typos) {
+    let text = std::fs::read_to_string(habits_path()).unwrap_or_default();
+    (Habits::from_text(&text), Typos::from_text(&text))
 }
 
 fn save_habits(text: String) {
@@ -216,8 +217,11 @@ pub fn start(cfg: AppConfig, events: Sender<Status>) {
             .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
             .unwrap_or_default(),
     );
+    let (habits, typos) = load_habits();
+    let mut engine = Engine::new(cfg.engine_config());
+    engine.typos = typos;
     *lock() = Some(State {
-        engine: Engine::new(cfg.engine_config()),
+        engine,
         vietnamese: cfg.vietnamese,
         toggle: Detector::new(cfg.hotkey()),
         restore: restore_detector(&cfg),
@@ -235,7 +239,7 @@ pub fn start(cfg: AppConfig, events: Sender<Status>) {
         layout_other: false,
         modes: AppModes::load(),
         published: Status::default(),
-        habits: load_habits(),
+        habits,
         shown: Suggestions::default(),
         password: false,
         last_key: Instant::now(),
@@ -296,7 +300,10 @@ pub fn start(cfg: AppConfig, events: Sender<Status>) {
 /// Áp cấu hình mới ngay lập tức (giữ nguyên trạng thái bật/tắt hiện tại).
 pub fn apply_config(cfg: AppConfig) {
     if let Some(st) = lock().as_mut() {
+        // Giữ lỗi gõ đã học khi dựng lại engine theo cấu hình mới.
+        let typos = std::mem::take(&mut st.engine.typos);
         st.engine = Engine::new(cfg.engine_config());
+        st.engine.typos = typos;
         st.toggle = Detector::new(cfg.hotkey());
         st.restore = restore_detector(&cfg);
         st.suggest_key = suggest_detector(&cfg);
@@ -666,6 +673,10 @@ impl State {
         if let Some(swallow) = self.try_pick(vk, mods) {
             return swallow;
         }
+        // Học lỗi gõ chỉ khi bật học và không ở ô mật khẩu (chỉ hỏi ô mật khẩu lúc kết thúc từ).
+        if !matches!(vk, 0x41..=0x5A) {
+            self.engine.config.learn_typos = self.cfg.suggest_learn && !self.in_password();
+        }
         if vk == VK_BACK.0 as u32 {
             let action = self.engine.on_backspace();
             return self.apply(action, None);
@@ -884,7 +895,11 @@ pub fn clear_app_modes() {
 
 /// Lưu ngay thói quen gõ chưa lưu (trước khi thoát / cập nhật).
 pub fn save_habits_now() {
-    let text = lock().as_mut().and_then(|st| st.habits.take_dirty().then(|| st.habits.to_text()));
+    // Thói quen gõ và lỗi gõ đã học lưu chung một file.
+    let text = lock().as_mut().and_then(|st| {
+        let dirty = st.habits.take_dirty() | st.engine.typos.take_dirty();
+        dirty.then(|| st.habits.to_text() + &st.engine.typos.to_text())
+    });
     if let Some(text) = text {
         save_habits(text);
     }
@@ -895,6 +910,8 @@ pub fn clear_habits() {
     if let Some(st) = lock().as_mut() {
         st.habits.clear();
         st.habits.take_dirty();
+        st.engine.typos.clear();
+        st.engine.typos.take_dirty();
     }
     save_habits(String::new());
 }
@@ -960,4 +977,9 @@ fn send_replace(backspaces: usize, text: &str, fix_autocomplete: bool) {
 fn send_noop() {
     let inputs = [key_input(VK_NOOP, 0, Default::default()), key_input(VK_NOOP, 0, KEYEVENTF_KEYUP)];
     unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+}
+
+/// Các lỗi gõ MingKey đã học từ cách bạn gõ, hay gặp trước: ("n → m", số lần).
+pub fn typo_profile() -> Vec<(String, u32)> {
+    lock().as_ref().map(|st| st.engine.typos.top(8).into_iter().map(|(e, n)| (e.describe(), n)).collect()).unwrap_or_default()
 }

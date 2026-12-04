@@ -13,9 +13,11 @@
 
 mod dict;
 mod en;
+mod typo;
 mod ukengine;
 
 pub use dict::{Habits, warm_up};
+pub use typo::{Edit, Typos};
 use std::collections::{HashMap, HashSet};
 use ukengine::{Options, UkEngine, WORD_BREAK};
 
@@ -43,6 +45,8 @@ pub struct Config {
     pub keep_words: HashSet<String>,
     /// Gợi ý từ tiếng Anh (cả từ gõ sai): khi tắt tiếng Việt, hoặc khi từ đang gõ không phải tiếng Việt.
     pub english: bool,
+    /// Học lỗi gõ riêng của người dùng (xoá rồi gõ lại, giữ từ đã tự sửa) để sửa đúng hơn.
+    pub learn_typos: bool,
 }
 
 impl Default for Config {
@@ -58,6 +62,7 @@ impl Default for Config {
             auto_correct: true,
             keep_words: HashSet::new(),
             english: true,
+            learn_typos: true,
         }
     }
 }
@@ -108,7 +113,11 @@ pub struct Engine {
     /// Cặp (từ trước, từ vừa gõ xong) chờ ứng dụng lấy để học thói quen.
     typed: Option<(Option<String>, String)>,
     /// Vừa tự sửa một từ: (số ký tự đang hiện sau khi sửa, chữ gốc). Backspace ngay sau đó trả lại chữ gốc.
-    undo: Option<(usize, String)>,
+    undo: Option<(usize, String, Option<Edit>)>,
+    /// Lỗi gõ người dùng hay mắc (học dần), dùng để tự sửa và gợi ý.
+    pub typos: Typos,
+    /// Phím của từ đang gõ ngay trước lần Backspace đầu tiên: so với chữ gõ lại để học lỗi.
+    before_fix: Option<String>,
     /// Từ tiếng Anh vừa gõ xong (trong từ điển), để đoán từ tiếp theo ("thank" → you).
     prev_en: Option<String>,
     /// Cặp (từ Anh trước, từ Anh vừa gõ xong) chờ ứng dụng lấy để học thói quen.
@@ -128,6 +137,8 @@ impl Engine {
             prev: None,
             typed: None,
             undo: None,
+            typos: Typos::default(),
+            before_fix: None,
             prev_en: None,
             typed_en: None,
         }
@@ -215,20 +226,66 @@ impl Engine {
         if self.config.auto_restore { self.uk.current_keys() } else { shown.to_string() }
     }
 
-    /// Từ sửa cho từ sai đang gõ, đã viết hoa theo phím gõ.
-    fn correction(&self) -> Option<String> {
+    /// Từ sửa cho từ sai đang gõ, đã viết hoa theo phím gõ, kèm lỗi gõ đã sửa (nếu là lỗi bàn phím).
+    fn correction(&self) -> Option<(String, Option<Edit>)> {
         if !self.config.auto_correct || self.skip_word || !self.uk.word_invalid() {
             return None;
         }
         let keys = self.uk.current_keys();
-        let word = dict::correct(&keys)?;
-        Some(dict::match_case(&self.render(word), &keys))
+        if let Some(word) = dict::correct(&keys) {
+            return Some((dict::match_case(&self.render(word), &keys), None));
+        }
+        let (word, edit) = self.keyboard_fix(&keys)?;
+        Some((dict::match_case(&word, &keys), Some(edit)))
     }
 
-    /// Viết từ trong từ điển theo kiểu đặt dấu đang dùng (hoà / hòa).
-    fn render(&self, word: &str) -> String {
-        let Some(keys) = dict::to_telex(word) else { return word.to_string() };
-        let cfg = Config {
+    /// Có thể là lỗi bàn phím không: đủ dài, có nguyên âm, không phải từ tiếng Anh, từ lóng hay từ giữ nguyên.
+    fn may_be_typo(&self, keys: &str) -> bool {
+        let k = keys.to_ascii_lowercase();
+        k.chars().count() >= 3
+            && k.chars().all(|c| c.is_ascii_lowercase())
+            && k.contains(['a', 'e', 'i', 'o', 'u', 'y'])
+            && !typo::is_slang(&k)
+            && !self.config.keep_words.contains(&k)
+            && en::find(&k).is_none()
+    }
+
+    /// Các từ thông dụng mà `keys` có thể là bản gõ sai một phím: (từ, lỗi, chi phí, thứ hạng),
+    /// xếp theo chi phí rồi độ thông dụng.
+    fn typo_candidates(&self, keys: &str, max: u32) -> Vec<(String, Edit, u32, usize)> {
+        let k = keys.to_ascii_lowercase();
+        let cfg = self.plain_config();
+        let mut out: Vec<(String, Edit, u32, usize)> = Vec::new();
+        for (variant, edit, cost) in self.typos.variants(&k, max) {
+            let word = transform(&variant.chars().collect::<Vec<_>>(), &cfg);
+            let Some(rank) = dict::common_rank(&word) else { continue };
+            match out.iter_mut().find(|c| c.0 == word) {
+                Some(c) if (cost, rank) < (c.2, c.3) => *c = (word, edit, cost, rank),
+                Some(_) => {}
+                None => out.push((word, edit, cost, rank)),
+            }
+        }
+        out.sort_by_key(|c| (c.2, c.3));
+        out
+    }
+
+    /// Sửa lỗi bàn phím cho từ sai: chỉ khi chắc chắn (một ứng viên rẻ nhất, hoặc hay dùng hơn hẳn).
+    fn keyboard_fix(&self, keys: &str) -> Option<(String, Edit)> {
+        if !self.may_be_typo(keys) {
+            return None;
+        }
+        let c = self.typo_candidates(keys, typo::AUTO_COST);
+        let best = c.first()?;
+        let sure = match c.get(1) {
+            None => true,
+            Some(next) => next.2 > best.2 || best.3 * 5 < next.3,
+        };
+        sure.then(|| (best.0.clone(), best.1))
+    }
+
+    /// Cấu hình chỉ để dựng chữ từ phím (không tự sửa, không khôi phục), theo kiểu đặt dấu đang dùng.
+    fn plain_config(&self) -> Config {
+        Config {
             new_tone_style: self.config.new_tone_style,
             w_standalone: true,
             spell_check: true,
@@ -239,8 +296,43 @@ impl Engine {
             auto_correct: false,
             keep_words: HashSet::new(),
             english: false,
-        };
-        transform(&keys.chars().collect::<Vec<_>>(), &cfg)
+            learn_typos: false,
+        }
+    }
+
+    /// Viết từ trong từ điển theo kiểu đặt dấu đang dùng (hoà / hòa).
+    fn render(&self, word: &str) -> String {
+        let Some(keys) = dict::to_telex(word) else { return word.to_string() };
+        transform(&keys.chars().collect::<Vec<_>>(), &self.plain_config())
+    }
+
+    /// Ghi nhận một lỗi gõ của người dùng.
+    fn learn_typo(&mut self, e: Option<Edit>) {
+        // Đảo vị trí phím dấu (gõ "hofa" thay vì "hoaf") là cách gõ tự do của Telex, không phải lỗi.
+        let mark_order = matches!(e, Some(Edit::Swap(a, b)) if "sfrxjwz".contains(a) || "sfrxjwz".contains(b));
+        if let Some(e) = e
+            && self.config.learn_typos
+            && !mark_order
+        {
+            self.typos.learn(e);
+        }
+    }
+
+    /// Từ vừa gõ xong đúng chính tả: nếu trước đó người dùng đã xoá rồi gõ lại, học lỗi vừa sửa
+    /// ("tronh" ← ← "g" → trong: gõ h thay vì g).
+    fn learn_retype(&mut self, before: Option<String>, shown: &str) {
+        let Some(before) = before else { return };
+        if dict::common_rank(shown).is_none() {
+            return;
+        }
+        let (b, f) = (before.to_ascii_lowercase(), self.uk.current_keys().to_ascii_lowercase());
+        let n = b.chars().count();
+        // Lỗi thường nằm ở cuối phần đã gõ trước khi xoá: so với phần đầu tương ứng của từ gõ lại.
+        let edit = [n, n + 1, n.saturating_sub(1)].into_iter().find_map(|len| {
+            let prefix: String = f.chars().take(len).collect();
+            (prefix.chars().count() == len).then(|| typo::classify(&b, &prefix)).flatten()
+        });
+        self.learn_typo(edit);
     }
 
     /// Gợi ý: các từ hợp với phần đang gõ, hoặc (chưa gõ gì) các từ hay theo sau từ vừa gõ.
@@ -260,8 +352,23 @@ impl Engine {
         }
         let shown = self.current();
         if !shown.is_empty() && self.uk.word_invalid() {
-            // Đang bật tiếng Việt mà gõ từ không phải tiếng Việt (vd. "enviro"): gợi ý tiếng Anh.
-            return self.english(&self.uk.current_keys(), habits, n);
+            // Từ không phải tiếng Việt: có thể gõ nhầm phím ("koa" → khoa), hoặc là tiếng Anh ("enviro").
+            let keys = self.uk.current_keys();
+            let mut words: Vec<String> = if self.config.auto_correct && self.may_be_typo(&keys) {
+                self.typo_candidates(&keys, typo::SUGGEST_COST)
+                    .into_iter()
+                    .take(3)
+                    .map(|c| dict::match_case(&c.0, &keys))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            for w in self.english_words(&keys, habits, n, true) {
+                if words.len() < n && !words.contains(&w) {
+                    words.push(w);
+                }
+            }
+            return Suggestions { completing: !words.is_empty(), words };
         }
         if shown.is_empty() {
             let Some(prev) = &self.prev else { return Suggestions::default() };
@@ -278,6 +385,21 @@ impl Engine {
         // nên xen từ tiếng Anh vào, từ tiếng Việt đứng trước.
         let en = if shown == self.uk.current_keys() { self.english_words(&shown, habits, n, false) } else { Vec::new() };
         let mut words = Vec::with_capacity(n);
+        // Từ đúng chính tả nhưng có thể gõ nhầm phím ("mam" định gõ "nam"): từ gần đó hợp với
+        // từ đứng trước mà từ đang gõ thì không, đưa lên đầu.
+        if let Some(prev) = &self.prev
+            && self.config.auto_correct
+            && shown.chars().count() >= 2
+            && dict::common_rank(&shown).is_some()
+            && !habits.fits(prev, &shown.to_lowercase())
+        {
+            let keys = self.uk.current_keys();
+            for c in self.typo_candidates(&keys, typo::AUTO_COST) {
+                if words.len() < 2 && habits.fits(prev, &c.0) && c.0 != shown.to_lowercase() {
+                    words.push(dict::match_case(&c.0, &shown));
+                }
+            }
+        }
         let (mut a, mut b) = (vi.into_iter(), en.into_iter());
         while words.len() < n {
             let (x, y) = (a.next(), b.next());
@@ -295,6 +417,8 @@ impl Engine {
 
     /// Chọn một gợi ý: thay từ đang gõ (nếu có) bằng `word` và một dấu cách.
     pub fn accept(&mut self, word: &str) -> Action {
+        let typing_keys =
+            if self.plain.is_empty() { self.uk.current_keys() } else { self.plain.clone() }.to_ascii_lowercase();
         let typing = if self.plain.is_empty() { self.current() } else { std::mem::take(&mut self.plain) };
         let backspaces = typing.chars().count();
         self.uk.reset();
@@ -302,6 +426,15 @@ impl Engine {
         self.skip_word = false;
         self.pending_cap = false;
         self.sentence_end = false;
+        self.before_fix = None;
+        // Chọn từ gợi ý thay cho chữ gõ sai một phím: học lỗi đó (gõ dở rồi chọn từ thì không phải lỗi).
+        if let Some(meant) = dict::to_telex(&word.to_lowercase())
+            && !typing_keys.is_empty()
+            && !meant.starts_with(&typing_keys)
+        {
+            let edit = typo::classify(&typing_keys, &meant);
+            self.learn_typo(edit);
+        }
         self.commit(Some(word.to_string()), Some(' '), Some(word));
         Action::Replace { backspaces, text: format!("{word} ") }
     }
@@ -320,6 +453,7 @@ impl Engine {
         self.plain.clear();
         self.forget_prev();
         self.undo = None;
+        self.before_fix = None;
     }
 
     /// Xuống dòng (Enter): bắt đầu từ mới, chữ đầu dòng sẽ viết hoa nếu bật `cap_newline`.
@@ -331,15 +465,19 @@ impl Engine {
     /// Backspace: engine nhớ trạng thái nên xoá rồi gõ tiếp vẫn bỏ dấu đúng.
     pub fn on_backspace(&mut self) -> Action {
         // Ngay sau khi tự sửa: trả lại chữ gốc, các chữ gõ tiếp của từ này giữ nguyên.
-        if let Some((backspaces, original)) = self.undo.take() {
+        if let Some((backspaces, original, _)) = self.undo.take() {
             self.reset();
             self.skip_word = true;
             return Action::Replace { backspaces, text: original };
         }
         self.sentence_end = false;
         self.pending_cap = false;
-        if self.current().is_empty() {
+        let keys = self.uk.current_keys();
+        if keys.is_empty() {
             self.forget_prev();
+            self.before_fix = None;
+        } else if self.before_fix.is_none() {
+            self.before_fix = Some(keys);
         }
         to_action(self.uk.process_backspace(), None)
     }
@@ -368,7 +506,10 @@ impl Engine {
     /// Ký tự khác (số, ký hiệu lạ) kết thúc từ hiện tại.
     /// Dấu cách sau một khoá gõ tắt sẽ thay khoá bằng nội dung gõ tắt.
     pub fn on_char(&mut self, c: char) -> Action {
-        self.undo = None;
+        // Gõ tiếp sau khi tự sửa (không xoá): người dùng đồng ý, học lỗi vừa sửa.
+        if let Some((_, _, e)) = self.undo.take() {
+            self.learn_typo(e);
+        }
         self.uk.opts = self.config.options();
         if c.is_ascii_alphabetic() {
             self.sentence_end = false;
@@ -387,6 +528,7 @@ impl Engine {
             return to_action(self.uk.process(c), Some(c));
         }
         self.track_punct(Some(c));
+        let before_fix = self.before_fix.take();
         if std::mem::take(&mut self.skip_word) {
             self.uk.reset();
             self.forget_prev();
@@ -417,15 +559,18 @@ impl Engine {
             self.forget_prev();
             return Action::Replace { backspaces: shown.chars().count(), text: format!("{keys}{c}") };
         }
-        if let Some(fix) = self.correction() {
+        if let Some((fix, edit)) = self.correction() {
             let original = self.uncorrected(&shown);
             self.uk.reset();
             let action = Action::Replace { backspaces: shown.chars().count(), text: format!("{fix}{c}") };
-            self.undo = Some((fix.chars().count() + 1, original));
+            self.undo = Some((fix.chars().count() + 1, original, edit));
             self.commit(Some(fix), Some(c), None);
             return action;
         }
         let valid = !self.uk.word_invalid();
+        if valid {
+            self.learn_retype(before_fix, &shown);
+        }
         let english = self.english_word(valid, &shown);
         let action = to_action(self.uk.process(c), Some(c));
         self.commit(valid.then_some(shown), Some(c), english.as_deref());
@@ -436,7 +581,10 @@ impl Engine {
     /// Nếu từ vừa gõ sai chính tả thì trả về lệnh khôi phục phím;
     /// ứng dụng phải gửi lại phím gốc *sau* phần thay thế.
     pub fn on_word_break(&mut self, c: Option<char>) -> Action {
-        self.undo = None;
+        if let Some((_, _, e)) = self.undo.take() {
+            self.learn_typo(e);
+        }
+        let before_fix = self.before_fix.take();
         self.track_punct(c);
         if std::mem::take(&mut self.skip_word) {
             self.uk.reset();
@@ -450,16 +598,19 @@ impl Engine {
             self.forget_prev();
             return Action::Replace { backspaces: shown.chars().count(), text: keys };
         }
-        if let Some(fix) = self.correction() {
+        if let Some((fix, edit)) = self.correction() {
             let original = self.uncorrected(&shown);
             self.uk.reset();
             let action = Action::Replace { backspaces: shown.chars().count(), text: fix.clone() };
             // Ứng dụng gửi lại đúng một phím dấu câu sau chữ đã sửa.
-            self.undo = Some((fix.chars().count() + 1, original));
+            self.undo = Some((fix.chars().count() + 1, original, edit));
             self.commit(Some(fix), c, None);
             return action;
         }
         let valid = !self.uk.word_invalid();
+        if valid {
+            self.learn_retype(before_fix, &shown);
+        }
         let english = if shown.is_empty() { None } else { self.english_word(valid, &shown) };
         self.commit((valid && !shown.is_empty()).then_some(shown), c, english.as_deref());
         let action = match self.uk.process(' ') {
@@ -851,6 +1002,77 @@ mod tests {
             e.on_char(c);
         }
         assert_eq!(e.on_word_break(Some('.')), Action::Replace { backspaces: 4, text: "biển".into() });
+    }
+
+    #[test]
+    fn keyboard_typos() {
+        for (raw, want) in [
+            ("koa ", "khoa "), ("trongg ", "trong "), ("hnaan ", "nhân "), ("tronh ", "trong "),
+            ("khoong ", "không "), ("dduowcj ", "được "), ("nhaan ", "nhân "),
+            // Để nguyên: từ lóng, tiếng Anh, từ đúng chính tả, quá ngắn.
+            ("ko ", "ko "), ("hok ", "hok "), ("class ", "class "), ("nam ", "nam "), ("hello ", "hello "), ("zbc ", "zbc "), ("lol ", "lol "),
+        ] {
+            assert_eq!(t(raw), want, "{raw}");
+        }
+        let cfg = Config { auto_correct: false, ..Config::default() };
+        assert_eq!(transform(&"koa ".chars().collect::<Vec<_>>(), &cfg), "koa ");
+    }
+
+    /// Mọi chuỗi 3 phím rồi dấu cách (có cả tự sửa lỗi bàn phím) không bao giờ làm engine sập
+    /// ("zbc" từng làm lõi UniKey đọc ra ngoài mảng). Đo luôn thời gian tìm lỗi gõ.
+    #[test]
+    fn never_panics_and_fast() {
+        let abc: Vec<char> = ('a'..='z').collect();
+        let start = std::time::Instant::now();
+        let mut words = 0;
+        for &a in &abc {
+            for &b in &abc {
+                for &c in ['a', 'o', 'z', 'g', 'h', 'n'].iter() {
+                    t(&format!("{a}{b}{c} "));
+                    words += 1;
+                }
+            }
+        }
+        let per_word = start.elapsed() / words;
+        assert!(per_word < std::time::Duration::from_millis(20), "{per_word:?} mỗi từ");
+    }
+
+    #[test]
+    fn learns_own_typos() {
+        // Xoá rồi gõ lại: "tronh" ← "g" → học "h thay vì g".
+        let mut e = Engine::new(Config::default());
+        assert_eq!(type_keys(&mut e, "tronh<g "), "trong ");
+        assert_eq!(e.typos.count(Edit::Sub('h', 'g')), 1);
+        // Giữ nguyên từ đã tự sửa (gõ tiếp, không xoá): học lỗi đó.
+        let mut e = Engine::new(Config::default());
+        type_keys(&mut e, "koa nhaf ");
+        assert_eq!(e.typos.count(Edit::Missing('h')), 1);
+        // Xoá ngay để trả lại chữ gốc: không học.
+        let mut e = Engine::new(Config::default());
+        type_keys(&mut e, "koa <");
+        assert_eq!(e.typos.count(Edit::Missing('h')), 0);
+        // Tắt học: không ghi gì.
+        let mut e = Engine::new(Config { learn_typos: false, ..Config::default() });
+        type_keys(&mut e, "tronh<g ");
+        assert!(e.typos.top(5).is_empty());
+    }
+
+    #[test]
+    fn learned_typos_fix_harder_words() {
+        // Lỗi lạ (thừa "q" không sát phím nào) chưa học thì không sửa; học rồi thì sửa.
+        assert_eq!(t("tronqg "), "tronqg ");
+        let mut e = Engine::new(Config::default());
+        e.typos.learn(Edit::Extra('q'));
+        e.typos.learn(Edit::Extra('q'));
+        assert_eq!(type_keys(&mut e, "tronqg "), "trong ");
+    }
+
+    #[test]
+    fn typo_suggestions() {
+        let h = Habits::default();
+        let mut e = Engine::new(Config::default());
+        type_keys(&mut e, "koa");
+        assert!(e.suggestions(&h, 5).words.contains(&"khoa".to_string()));
     }
 
     /// Gõ chuỗi phím (Backspace viết là '<') vào engine, trả về màn hình.
