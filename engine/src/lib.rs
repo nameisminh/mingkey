@@ -230,16 +230,52 @@ impl Engine {
     }
 
     /// Từ sửa cho từ sai đang gõ, đã viết hoa theo phím gõ, kèm lỗi gõ đã sửa (nếu là lỗi bàn phím).
-    fn correction(&self) -> Option<(String, Option<Edit>)> {
-        if !self.config.auto_correct || self.skip_word || !self.uk.word_invalid() {
+    /// `before`: phím của từ trước khi người dùng xoá bớt (nếu có xoá trong từ này).
+    fn correction(&self, before: Option<&str>) -> Option<(String, Option<Edit>)> {
+        if !self.config.auto_correct || self.skip_word {
+            return None;
+        }
+        // Vừa xoá bớt rồi gõ lại cùng các chữ mà thiếu / sai dấu ("buổi" ← ← "oi" → buoi): trả lại từ cũ.
+        if let Some(word) = before.and_then(|b| self.erased_word(b))
+            && let shown = self.current()
+            && word != shown.to_lowercase()
+            && dict::fold(&word) == dict::fold(&shown)
+            && (self.uk.word_invalid() || dict::common_rank(&shown).is_none())
+        {
+            return Some((dict::match_case(&word, &shown), None));
+        }
+        if !self.uk.word_invalid() {
             return None;
         }
         let keys = self.uk.current_keys();
+        // Từ tiếng Anh (yes, two, less...) không bao giờ bị sửa thành tiếng Việt.
+        if en::find(&keys).is_some() {
+            return None;
+        }
         if let Some(word) = dict::correct(&keys) {
             return Some((dict::match_case(&self.render(word), &keys), None));
         }
         let (word, edit) = self.keyboard_fix(&keys)?;
         Some((dict::match_case(&word, &keys), Some(edit)))
+    }
+
+    /// Từ đúng chính tả đã có trên màn hình trước khi người dùng xoá bớt (`before`: phím lúc đó).
+    fn erased_word(&self, before: &str) -> Option<String> {
+        let word = transform(&before.chars().collect::<Vec<_>>(), &self.plain_config()).to_lowercase();
+        dict::known(&word).then_some(word)
+    }
+
+    /// Từ vừa bị xoá bớt, nếu phần đang gõ lại vẫn khớp với nó (bỏ dấu, cho sai một chữ):
+    /// "buổi" ← ← → "bu", "buo", "buoi", "bủi" đều gợi ý lại "buổi".
+    fn erased_match(&self) -> Option<String> {
+        let word = self.erased_word(self.before_fix.as_deref()?)?;
+        let shown = self.current();
+        if shown.is_empty() || word == shown.to_lowercase() {
+            return None;
+        }
+        let (w, s) = (dict::fold(&word)?, dict::fold(&shown)?);
+        let close = w.starts_with(&s) || typo::classify(&s, &w).is_some();
+        close.then_some(word)
     }
 
     /// Có thể là lỗi bàn phím không: đủ dài, có nguyên âm, không phải từ tiếng Anh, từ lóng hay từ giữ nguyên.
@@ -348,7 +384,24 @@ impl Engine {
     }
 
     /// Gợi ý: các từ hợp với phần đang gõ, hoặc (chưa gõ gì) các từ hay theo sau từ vừa gõ.
+    /// Vừa xoá bớt một từ rồi gõ lại thì từ đó đứng đầu ("buổi" ← ← "o" → buổi, ...).
     pub fn suggestions(&self, habits: &Habits, n: usize) -> Suggestions {
+        let mut s = self.base_suggestions(habits, n);
+        if n > 0
+            && !self.skip_word
+            && let Some(word) = self.erased_match()
+        {
+            let word = dict::match_case(&word, &self.current());
+            s.words.retain(|w| *w != word);
+            s.words.insert(0, word);
+            s.words.truncate(n);
+            s.completing = true;
+        }
+        s
+    }
+
+    /// Gợi ý: các từ hợp với phần đang gõ, hoặc (chưa gõ gì) các từ hay theo sau từ vừa gõ.
+    fn base_suggestions(&self, habits: &Habits, n: usize) -> Suggestions {
         if !self.plain.is_empty() {
             // Đang tắt tiếng Việt: gợi ý tiếng Anh.
             return self.english(&self.plain, habits, n);
@@ -571,8 +624,9 @@ impl Engine {
             self.forget_prev();
             return Action::Replace { backspaces: shown.chars().count(), text: format!("{keys}{c}") };
         }
-        if let Some((fix, edit)) = self.correction() {
-            let original = self.uncorrected(&shown);
+        if let Some((fix, edit)) = self.correction(before_fix.as_deref()) {
+            // Đã xoá bớt trong từ này: phím thô không còn khớp màn hình, trả lại đúng chữ đang hiện.
+            let original = if before_fix.is_some() { shown.clone() } else { self.uncorrected(&shown) };
             self.uk.reset();
             let action = Action::Replace { backspaces: shown.chars().count(), text: format!("{fix}{c}") };
             self.undo = Some((fix.chars().count() + 1, original, edit));
@@ -610,8 +664,9 @@ impl Engine {
             self.forget_prev();
             return Action::Replace { backspaces: shown.chars().count(), text: keys };
         }
-        if let Some((fix, edit)) = self.correction() {
-            let original = self.uncorrected(&shown);
+        if let Some((fix, edit)) = self.correction(before_fix.as_deref()) {
+            // Đã xoá bớt trong từ này: phím thô không còn khớp màn hình, trả lại đúng chữ đang hiện.
+            let original = if before_fix.is_some() { shown.clone() } else { self.uncorrected(&shown) };
             self.uk.reset();
             let action = Action::Replace { backspaces: shown.chars().count(), text: fix.clone() };
             // Ứng dụng gửi lại đúng một phím dấu câu sau chữ đã sửa.
@@ -1003,6 +1058,8 @@ mod tests {
             ("nhacjccc ", "nhạc "), ("biern ", "biển "), ("Thuongf ", "Thường "), ("nguoif,", "người,"),
             ("duocj ", "được "), ("vieejtt ", "việt "), ("tiengs nhacjc ", "tiếng nhạc "),
             ("windows ", "windows "), ("hello ", "hello "), ("bien ", "bien "), ("class ", "class "),
+            // Từ tiếng Anh thông dụng không bị sửa thành tiếng Việt.
+            ("yes ", "yes "), ("two ", "two "), ("warm ", "warm "), ("owl ", "owl "), ("taste ", "taste "), ("fees ", "fees "),
         ] {
             assert_eq!(t(raw), want, "{raw}");
         }
@@ -1069,6 +1126,31 @@ mod tests {
         let mut e = Engine::new(Config { learn_typos: false, ..Config::default() });
         type_keys(&mut e, "tronh<g ");
         assert!(e.typos.top(5).is_empty());
+    }
+
+    #[test]
+    fn retype_after_erasing() {
+        let h = Habits::default();
+        // Gõ "buổi", xoá "ổi" rồi gõ tiếp: hộp gợi ý đưa "buổi" lên đầu.
+        for keys in ["buooir<<", "buooir<<o", "buooir<<oo", "buooir<<oi", "buooir<<ir"] {
+            let mut e = Engine::new(Config::default());
+            type_keys(&mut e, keys);
+            assert_eq!(e.suggestions(&h, 5).words.first().map(String::as_str), Some("buổi"), "{keys}");
+        }
+        // Gõ lại thiếu / sai dấu rồi kết thúc từ: sửa thành "buổi".
+        for keys in ["buooir<<oi ", "buooir<<oir ", "buooir<<ooi ", "Buooir<<oi "] {
+            let mut e = Engine::new(Config::default());
+            let want = if keys.starts_with('B') { "Buổi " } else { "buổi " };
+            assert_eq!(type_keys(&mut e, keys), want, "{keys}");
+        }
+        // Gõ đúng lại, hay đổi sang từ khác hẳn, thì giữ nguyên.
+        let mut e = Engine::new(Config::default());
+        assert_eq!(type_keys(&mut e, "buooir<<ooir "), "buổi ");
+        let mut e = Engine::new(Config::default());
+        assert_eq!(type_keys(&mut e, "buooir<<oonf "), "buồn ");
+        // Backspace ngay sau khi sửa: trả lại chữ đã gõ.
+        let mut e = Engine::new(Config::default());
+        assert_eq!(type_keys(&mut e, "buooir<<oi <"), "buoi");
     }
 
     #[test]

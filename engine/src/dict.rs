@@ -217,6 +217,11 @@ pub fn known(word: &str) -> bool {
     lexicon().find(word).is_some()
 }
 
+/// Các chữ gốc của từ, bỏ hết dấu ("buổi" → "buoi", "đường" → "duong").
+pub(crate) fn fold(word: &str) -> Option<String> {
+    split(word).map(|(letters, _)| letters.iter().map(|&(b, _)| b as char).collect())
+}
+
 /// Thứ hạng của từ thông dụng (nhỏ = hay dùng hơn); `None` nếu không phải từ thông dụng.
 pub(crate) fn common_rank(word: &str) -> Option<usize> {
     let lx = lexicon();

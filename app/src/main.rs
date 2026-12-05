@@ -14,6 +14,7 @@ mod foreground;
 mod hook;
 mod hotkey;
 mod popup;
+mod signal;
 mod tray;
 mod updater;
 
@@ -66,6 +67,7 @@ fn main() {
     let show_window = !start_in_tray || cfg.show_on_start;
     let (tx, rx) = mpsc::channel();
     hook::start(cfg.clone(), tx);
+    signal::start(hook::status().active);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -106,6 +108,7 @@ fn main() {
                     if let Ok(mut cfg) = handle.state::<AppState>().cfg.lock() {
                         cfg.suggest = status.suggest;
                     }
+                    signal::publish(status.active);
                     tray::update(&handle, &status);
                     let _ = handle.emit("status", &status);
                 }
@@ -129,6 +132,7 @@ fn main() {
             // Thoát (menu khay, đóng cửa sổ, mở lại bằng quyền admin): lưu thói quen gõ chưa kịp lưu.
             if let tauri::RunEvent::Exit = event {
                 hook::save_habits_now();
+                signal::exit();
             }
         });
 }
