@@ -263,13 +263,25 @@ impl Engine {
         if self.prev_en.is_some() {
             return None;
         }
+        self.fix_invalid(&keys)
+    }
+
+    /// Sửa một từ không phải tiếng Việt, không nằm trong danh sách tiếng Anh.
+    /// Phím trông như một từ tiếng Anh thì không tự sửa (chỉ gợi ý).
+    fn fix_invalid(&self, keys: &str) -> Option<(String, Option<Edit>)> {
+        let english = looks_english(keys);
+        let keys = keys.to_string();
         // Nhiều từ cùng khớp phím (tieeng + thanh...): chọn từ hợp với từ đứng trước.
-        let words = dict::correct_all(&keys);
+        let words = if english { Vec::new() } else { dict::correct_all(&keys) };
         let fit = self.prev.as_deref().and_then(|p| words.iter().find(|w| self.habits.fits(p, w)));
         if let Some(word) = fit.or(words.first()) {
             return Some((dict::match_case(&self.render(word), &keys), None));
         }
         let (word, edit) = self.keyboard_fix(&keys)?;
+        // Trông như tiếng Anh: chỉ sửa lỗi chính bạn hay mắc.
+        if english && self.typos.count(edit) == 0 {
+            return None;
+        }
         Some((dict::match_case(&word, &keys), Some(edit)))
     }
 
@@ -828,6 +840,46 @@ impl Engine {
 /// Có hai phụ âm giống nhau liền nhau mà chưa phải cuối từ ("apps", "happy"): kiểu chữ tiếng Anh.
 /// Tiếng Việt không có phụ âm đôi (dd là phím gõ đ nên không tính), nên bỏ một chữ ở đó rồi đọc phím sau là dấu thanh ("apps" → "áp") là đoán sai.
 /// Lặp ở cuối từ ("trongg") vẫn là gõ thừa bình thường.
+/// Phím gõ có hình dạng của từ tiếng Anh, không thể là một âm tiết tiếng Việt gõ sai:
+/// phụ âm đầu không có trong tiếng Việt (gr, st, sh, f, j, w, z: green, fast), phụ âm cuối không có
+/// (b, d, g, k, l: tab, mod, cool), hay hai cụm nguyên âm (name, color).
+/// Có dấu Telex chắc chắn (aa, uw, dd, nặng ở cuối) thì vẫn là tiếng Việt gõ sai (hnaan → nhân, bnaj → bạn).
+fn looks_english(keys: &str) -> bool {
+    const ONSETS: [&str; 27] = [
+        "", "b", "c", "ch", "d", "dd", "g", "gh", "h", "k", "kh", "l", "m", "n", "ng", "ngh", "nh", "p", "ph", "q", "r", "x",
+        "s", "t", "th", "tr", "v",
+    ];
+    const FINALS: [&str; 9] = ["", "c", "ch", "m", "n", "ng", "nh", "p", "t"];
+    let k = keys.to_ascii_lowercase();
+    if k.contains("aa") || k.contains("uw") || k.contains("dd") || k.ends_with('j') {
+        return false;
+    }
+    // w chỉ đứng sau a, o, u (aw, ow, uw), và sau nó chỉ có thể là o, a, u (uwow, uwa): two, warm, owe.
+    let b = k.as_bytes();
+    let bad_w = b.iter().enumerate().any(|(i, &c)| {
+        c == b'w' && (i == 0 || !b"aou".contains(&b[i - 1]) || b.get(i + 1).is_some_and(|n| b"eiy".contains(n)))
+    });
+    if bad_w {
+        return true;
+    }
+    let vowel = |c: char| "aeiouyw".contains(c);
+    let start = k.find(vowel).unwrap_or(k.len());
+    let rest = &k[start..];
+    let end = rest.find(|c| !vowel(c)).unwrap_or(rest.len());
+    // Đuôi tiếng Anh: guest, task, loss.
+    if ["st", "sk", "sp", "ft", "ss"].iter().any(|t| rest[end..].contains(t)) {
+        return true;
+    }
+    // Phần sau cụm nguyên âm, bỏ phím dấu thanh và chữ gõ lặp (nhajccc → c).
+    let mut tail = String::new();
+    for c in rest[end..].chars().filter(|c| !"sfrxjz".contains(*c)) {
+        if !tail.ends_with(c) {
+            tail.push(c);
+        }
+    }
+    !ONSETS.contains(&&k[..start]) || tail.contains(vowel) || !FINALS.contains(&tail.as_str())
+}
+
 fn doubled_consonant_inside(keys: &str) -> bool {
     let k = keys.as_bytes();
     k.windows(2).enumerate().any(|(i, w)| w[0] == w[1] && !b"aeiouyd".contains(&w[0]) && i + 2 < k.len())
@@ -1245,6 +1297,18 @@ mod tests {
         // Backspace ngay sau khi sửa: trả lại chữ đã gõ.
         let mut e = Engine::new(Config::default());
         assert_eq!(type_keys(&mut e, "buooir<<oi <"), "buoi");
+    }
+
+    /// Tự sửa chỉ sửa chính tả tiếng Việt: từ có dáng tiếng Anh (dù không có trong danh sách) giữ nguyên.
+    #[test]
+    fn english_shaped_words_not_corrected() {
+        for w in ["green", "fast", "name", "color", "guest", "two", "warm", "cool", "throw", "crazy", "food", "first", "task"] {
+            assert!(looks_english(w), "{w}");
+        }
+        for (k, want) in [("hnaan", "nhân"), ("bnaj", "bạn"), ("koa", "khoa"), ("tronh", "trong"), ("biern", "biển"), ("nhajccc", "nhạc")] {
+            assert!(!looks_english(k), "{k}");
+            assert_eq!(t(&format!("{k} ")), format!("{want} "));
+        }
     }
 
     /// Từ tiếng Anh ngắn hay dùng khi chơi game / lập trình: giữ nguyên, không đoán thành tiếng Việt.
