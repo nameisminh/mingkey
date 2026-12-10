@@ -492,7 +492,7 @@ function showUpdate(info) {
   $("#newVer").textContent = info.version;
   $("#updNotes").textContent = info.notes || "";
   $("#updText").textContent = `Có bản ${info.version}`;
-  $("#updBanner").innerHTML = `Có bản mới MingKey ${esc(info.version)} <b>Cập nhật</b>`;
+  if (!$("#updInstall").disabled) $("#updBanner").innerHTML = `Có bản mới MingKey ${esc(info.version)} <b>Cập nhật ngay</b>`;
 }
 
 async function checkUpdate() {
@@ -512,39 +512,50 @@ async function checkUpdate() {
   }
 }
 
+// Nút "Cập nhật ngay" và dải báo bản mới phía trên luôn cùng một trạng thái.
+function setUpdating(text) {
+  const busy = text != null;
+  $("#updInstall").disabled = busy;
+  $("#updBanner").disabled = busy;
+  $("#updProgRow").hidden = !busy;
+  if (busy) {
+    $("#updProgText").textContent = text;
+    $("#updBanner").textContent = text;
+  } else if (pendingUpdate) {
+    $("#updBanner").innerHTML = `Có bản mới MingKey ${esc(pendingUpdate.version)} <b>Cập nhật ngay</b>`;
+  }
+}
+
 async function installUpdate() {
-  $("#updInstall").disabled = true;
-  $("#updProgRow").hidden = false;
-  $("#updProgText").textContent = "Đang tải bản mới…";
+  if ($("#updInstall").disabled) return;
+  setUpdating("Đang tải bản mới…");
   try {
     await api.invoke("install_update");
   } catch (e) {
-    $("#updProgRow").hidden = true;
-    $("#updInstall").disabled = false;
+    setUpdating(null);
     toast(String(e), true);
   }
 }
 
+// Tiến trình cập nhật (bấm nút, bấm dải phía trên, hay tự cập nhật): hiện ở cả hai chỗ.
 function onProgress(p) {
-  $("#updProgRow").hidden = false;
+  $("#updBanner").hidden = false;
   const bar = $("#updBar");
   if (p.state === "downloading") {
     const mb = (n) => (n / 1048576).toFixed(1);
     bar.parentElement.classList.toggle("indeterminate", !p.total);
     bar.style.width = p.total ? `${Math.min(100, (p.downloaded / p.total) * 100)}%` : "";
-    $("#updProgText").textContent = p.total ? `Đang tải… ${mb(p.downloaded)} / ${mb(p.total)} MB` : `Đang tải… ${mb(p.downloaded)} MB`;
+    setUpdating(p.total ? `Đang tải bản mới… ${Math.round((p.downloaded / p.total) * 100)}% (${mb(p.total)} MB)` : `Đang tải bản mới… ${mb(p.downloaded)} MB`);
   } else if (p.state === "installing") {
     bar.parentElement.classList.add("indeterminate");
-    $("#updProgText").textContent = "Đang cài, MingKey sẽ tự mở lại…";
+    setUpdating("Đang cài, MingKey sẽ tự mở lại…");
   }
 }
 
 $("#updCheck").addEventListener("click", checkUpdate);
 $("#updInstall").addEventListener("click", installUpdate);
-$("#updBanner").addEventListener("click", () => {
-  $$("#tabs button").forEach((x) => x.classList.toggle("on", x.dataset.page === "other"));
-  $$(".page").forEach((p) => p.classList.toggle("on", p.id === "page-other"));
-});
+// Bấm dải báo bản mới phía trên: cập nhật luôn (như nút "Cập nhật ngay").
+$("#updBanner").addEventListener("click", installUpdate);
 
 // ---------- Khởi động ----------
 (async () => {
