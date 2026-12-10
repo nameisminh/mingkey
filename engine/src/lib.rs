@@ -106,6 +106,8 @@ pub struct Engine {
     pending_cap: bool,
     /// Vừa phục hồi từ: các chữ gõ tiếp của từ này giữ nguyên, không thêm dấu.
     skip_word: bool,
+    /// Phím thô đang hiện sau khi bỏ một lần tự sửa (Backspace ngay sau khi sửa), để xoá lùi rồi gõ lại có dấu.
+    raw: Option<String>,
     /// Từ đang gõ khi tắt tiếng Việt (để gõ tắt vẫn chạy).
     plain: String,
     /// Từ vừa gõ xong (trong từ điển), để đoán từ tiếp theo.
@@ -135,6 +137,7 @@ impl Engine {
             sentence_end: false,
             pending_cap: false,
             skip_word: false,
+            raw: None,
             plain: String::new(),
             prev: None,
             typed: None,
@@ -217,11 +220,15 @@ impl Engine {
 
     /// Từ đang gõ nằm trong danh sách giữ nguyên mà trên màn hình đã bị biến đổi: trả về phím gốc.
     fn kept_word(&self, shown: &str) -> Option<String> {
-        if self.config.keep_words.is_empty() {
+        let keys = self.uk.current_keys();
+        if keys == shown {
             return None;
         }
-        let keys = self.uk.current_keys();
-        (keys != shown && self.config.keep_words.contains(&keys.to_lowercase())).then_some(keys)
+        let lower = keys.to_lowercase();
+        // Từ tiếng Anh mà Telex làm hỏng thành chữ không phải tiếng Việt ("off" → "of" vì ff là bỏ dấu):
+        // trả lại đúng phím đã gõ. Chữ tiếng Việt hợp lệ ("too" → "tô") thì giữ.
+        let english = self.config.auto_restore && self.uk.word_invalid() && en::find(&lower).is_some();
+        (english || self.config.keep_words.contains(&lower)).then_some(keys)
     }
 
     /// Chữ sẽ hiện nếu không tự sửa (phím gốc nếu bật tự khôi phục).
@@ -252,7 +259,14 @@ impl Engine {
         if en::find(&keys).is_some() {
             return None;
         }
-        if let Some(word) = dict::correct(&keys) {
+        // Từ đứng trước là tiếng Anh: đang gõ câu tiếng Anh, không đoán thành tiếng Việt.
+        if self.prev_en.is_some() {
+            return None;
+        }
+        // Nhiều từ cùng khớp phím (tieeng + thanh...): chọn từ hợp với từ đứng trước.
+        let words = dict::correct_all(&keys);
+        let fit = self.prev.as_deref().and_then(|p| words.iter().find(|w| self.habits.fits(p, w)));
+        if let Some(word) = fit.or(words.first()) {
             return Some((dict::match_case(&self.render(word), &keys), None));
         }
         let (word, edit) = self.keyboard_fix(&keys)?;
@@ -287,6 +301,7 @@ impl Engine {
             && !typo::is_slang(&k)
             && !self.config.keep_words.contains(&k)
             && en::find(&k).is_none()
+            && !doubled_consonant_inside(&k)
     }
 
     /// Các từ thông dụng mà `keys` có thể là bản gõ sai một phím: (từ, lỗi, chi phí, thứ hạng),
@@ -309,18 +324,33 @@ impl Engine {
                 None => out.push((word, edit, cost, rank)),
             }
         }
-        // Cùng chi phí: từ người dùng hay gõ đứng trước, rồi tới từ thông dụng hơn.
-        out.sort_by_key(|c| (c.2, std::cmp::Reverse(self.habits.count(&c.0)), c.3));
+        // Từ hợp với từ đứng trước được coi như rẻ hơn một bậc; cùng chi phí thì từ người dùng
+        // hay gõ đứng trước, rồi tới từ thông dụng hơn.
+        out.sort_by_key(|c| (c.2 - u32::from(self.fits_prev(&c.0)), std::cmp::Reverse(self.habits.count(&c.0)), c.3));
         out
     }
 
-    /// Sửa lỗi bàn phím cho từ sai: chỉ khi chắc chắn (một ứng viên rẻ nhất, hoặc hay dùng hơn hẳn).
+    /// `word` hay đi sau từ vừa gõ (cặp có sẵn hoặc người dùng từng gõ).
+    fn fits_prev(&self, word: &str) -> bool {
+        self.prev.as_deref().is_some_and(|p| self.habits.fits(p, word))
+    }
+
+    /// Sửa lỗi bàn phím cho từ sai: chỉ khi chắc chắn (một ứng viên rẻ nhất, hoặc hay dùng hơn hẳn)
+    /// **và** có lý do: từ sửa hợp với từ đứng trước, hoặc là lỗi hiển nhiên (phím lặp, thiếu h)
+    /// hay lỗi người dùng đã mắc nhiều lần. Không thì giữ nguyên chữ, chỉ hiện từ sửa trong hộp gợi ý để người dùng tự chọn.
     fn keyboard_fix(&self, keys: &str) -> Option<(String, Edit)> {
         if !self.may_be_typo(keys) {
             return None;
         }
         let c = self.typo_candidates(keys, typo::AUTO_COST);
         let best = c.first()?;
+        // Lỗi hiển nhiên (bấm thừa phím lặp, thiếu h của kh/nh/th, lỗi đã học nhiều lần) hoặc chỉ có
+        // một từ khớp thì sửa luôn.
+        // Nhiều từ cùng có thể ("sunh": sinh hay sung?) thì để từ đứng trước hoặc thói quen quyết định.
+        let obvious = best.2 <= 2 || c.len() == 1 || self.habits.count(&best.0) >= 2;
+        if !obvious && !self.fits_prev(&best.0) {
+            return None;
+        }
         let sure = match c.get(1) {
             None => true,
             Some(next) => {
@@ -515,6 +545,7 @@ impl Engine {
         self.sentence_end = false;
         self.pending_cap = false;
         self.skip_word = false;
+        self.raw = None;
         self.plain.clear();
         self.forget_prev();
         self.undo = None;
@@ -533,7 +564,11 @@ impl Engine {
         if let Some((backspaces, original, _)) = self.undo.take() {
             self.reset();
             self.skip_word = true;
+            self.raw = original.is_ascii().then(|| original.clone());
             return Action::Replace { backspaces, text: original };
+        }
+        if let Some(action) = self.retelex() {
+            return action;
         }
         self.sentence_end = false;
         self.pending_cap = false;
@@ -545,6 +580,36 @@ impl Engine {
             self.before_fix = Some(keys);
         }
         to_action(self.uk.process_backspace(), None)
+    }
+
+    /// Xoá lùi trong một từ đang hiện phím thô (từ sai được giữ nguyên, hay vừa bỏ tự sửa): người dùng
+    /// đang tự sửa lỗi, nên phần còn lại trở lại tiếng Việt và gõ tiếp vẫn có dấu
+    /// ("chuwcd" ← → "chưc", gõ s → "chức"). Từ tiếng Anh thì giữ nguyên.
+    fn retelex(&mut self) -> Option<Action> {
+        let raw = if self.skip_word {
+            self.raw.clone()?
+        } else {
+            let keys = self.uk.current_keys();
+            (keys.chars().count() > 1 && keys == self.current() && self.uk.word_invalid()).then_some(keys)?
+        };
+        let mut rest = raw.clone();
+        rest.pop()?;
+        if rest.is_empty() || !rest.is_ascii() || en::find(&rest.to_ascii_lowercase()).is_some() {
+            return None;
+        }
+        let mut uk = UkEngine::new(self.config.options());
+        for c in rest.chars() {
+            uk.process(c);
+        }
+        let text = uk.current_word();
+        if text == rest || uk.word_invalid() {
+            return None;
+        }
+        self.uk = uk;
+        self.skip_word = false;
+        self.raw = None;
+        self.before_fix.get_or_insert(raw.clone());
+        Some(Action::Replace { backspaces: raw.chars().count(), text })
     }
 
     /// Ghi nhận dấu câu / dấu cách để biết chữ tiếp theo có phải đầu câu không.
@@ -580,6 +645,9 @@ impl Engine {
             self.sentence_end = false;
             if self.skip_word {
                 self.pending_cap = false;
+                if let Some(raw) = &mut self.raw {
+                    raw.push(c);
+                }
                 return Action::Pass;
             }
             if std::mem::take(&mut self.pending_cap) && c.is_ascii_lowercase() {
@@ -595,6 +663,7 @@ impl Engine {
         self.track_punct(Some(c));
         let before_fix = self.before_fix.take();
         if std::mem::take(&mut self.skip_word) {
+            self.raw = None;
             self.uk.reset();
             self.forget_prev();
             return Action::Pass;
@@ -653,6 +722,7 @@ impl Engine {
         let before_fix = self.before_fix.take();
         self.track_punct(c);
         if std::mem::take(&mut self.skip_word) {
+            self.raw = None;
             self.uk.reset();
             self.forget_prev();
             return Action::Pass;
@@ -753,6 +823,14 @@ impl Engine {
             .find_map(|k| m.get(*k).or_else(|| m.get(&k.to_lowercase())))
             .cloned()
     }
+}
+
+/// Có hai phụ âm giống nhau liền nhau mà chưa phải cuối từ ("apps", "happy"): kiểu chữ tiếng Anh.
+/// Tiếng Việt không có phụ âm đôi (dd là phím gõ đ nên không tính), nên bỏ một chữ ở đó rồi đọc phím sau là dấu thanh ("apps" → "áp") là đoán sai.
+/// Lặp ở cuối từ ("trongg") vẫn là gõ thừa bình thường.
+fn doubled_consonant_inside(keys: &str) -> bool {
+    let k = keys.as_bytes();
+    k.windows(2).enumerate().any(|(i, w)| w[0] == w[1] && !b"aeiouyd".contains(&w[0]) && i + 2 < k.len())
 }
 
 fn to_action(r: Option<(usize, String)>, typed: Option<char>) -> Action {
@@ -1052,6 +1130,22 @@ mod tests {
         assert_eq!(e.on_char('a'), Action::Replace { backspaces: 0, text: "A".into() });
     }
 
+    /// Từ tiếng Anh có phụ âm đôi không bị sửa thành tiếng Việt, kể cả khi đã học "áp".
+    #[test]
+    fn english_double_letters() {
+        let mut e = Engine::new(Config::default());
+        e.habits.learn(None, "áp");
+        e.habits.learn(None, "áp");
+        let mut s = String::new();
+        for c in "app apps off happy too trongg ".chars() {
+            let a = e.on_char(c);
+            screen(&mut e, &mut s, a, Some(c));
+        }
+        assert_eq!(s, "app apps off happy tô trong ");
+        // "ap" không thanh không phải chữ tiếng Việt.
+        assert!(!dict::known("ap") && dict::known("áp") && dict::known("ạt"));
+    }
+
     #[test]
     fn auto_correct() {
         for (raw, want) in [
@@ -1153,10 +1247,51 @@ mod tests {
         assert_eq!(type_keys(&mut e, "buooir<<oi <"), "buoi");
     }
 
+    /// Từ tiếng Anh ngắn hay dùng khi chơi game / lập trình: giữ nguyên, không đoán thành tiếng Việt.
+    #[test]
+    fn short_tech_words() {
+        for w in ["mod", "mods", "tab", "dev", "bot", "repo", "git", "lag", "buff", "ping"] {
+            assert_eq!(t(&format!("caif {w} ")), format!("cài {w} "), "{w}");
+            let mut e = Engine::new(Config::default());
+            type_keys(&mut e, w);
+            let sug = e.suggestions(&Habits::default(), 5).words;
+            assert!(sug.iter().all(|s| s.is_ascii()), "{w}: {sug:?}");
+        }
+    }
+
+    /// Từ sai được giữ nguyên (hay vừa bỏ tự sửa), xoá lùi chữ sai rồi gõ lại: phần còn lại có dấu trở lại.
+    #[test]
+    fn retype_inside_raw_word() {
+        for (keys, want) in [
+            ("tuwf chuwcd <<", "từ chưc"),
+            ("tuwf chuwcd <<s ", "từ chức "),
+            ("tuwf chuwcd <<<cs ", "từ chức "),
+            ("tuwf chuwcx <<s ", "từ chức "),
+            // Tiếng Anh, chữ không đổi khi gõ lại: giữ nguyên.
+            ("hello <<", "hell"),
+            ("goods <<", "good"),
+        ] {
+            let mut e = Engine::new(Config::default());
+            assert_eq!(type_keys(&mut e, keys), want, "{keys}");
+        }
+    }
+
+    /// Tự sửa đọc từ đứng trước: sau từ tiếng Anh thì không đoán thành tiếng Việt.
+    #[test]
+    fn correction_reads_context() {
+        assert_eq!(t("tronh "), "trong ");
+        assert_eq!(t("hello tronh "), "hello tronh ");
+        assert_eq!(t("open app "), "open app ");
+        assert_eq!(t("hello biern "), "hello biern ");
+        // Gõ lại tiếng Việt thì sửa tiếp như thường.
+        assert_eq!(t("hello. xin chaof tronh "), "hello. xin chào trong ");
+    }
+
     #[test]
     fn prefers_words_you_type() {
         // "sunh": sinh (thông dụng hơn) hay sung (h thay vì g)? Người hay gõ "sung" thì ra sung.
         assert_eq!(t("sunh "), "sinh ");
+        assert_eq!(t("hocj sunh "), "học sinh ");
         let mut e = Engine::new(Config::default());
         for _ in 0..3 {
             e.habits.learn(None, "sung");

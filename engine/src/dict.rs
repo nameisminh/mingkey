@@ -169,7 +169,12 @@ impl Lexicon {
                     if typed(&base).is_none() {
                         continue;
                     }
+                    // Vần tắc (c, ch, p, t) chỉ đi với sắc hoặc nặng: "ap", "àt" không phải chữ tiếng Việt.
+                    let stop = matches!(fi, "c" | "ch" | "p" | "t");
                     for tone in TONE_KEYS {
+                        if stop && !matches!(tone, "s" | "j") {
+                            continue;
+                        }
                         if let Some(w) = typed(&format!("{base}{tone}")) {
                             self.add(&w);
                         }
@@ -237,7 +242,17 @@ pub(crate) fn all_words() -> impl Iterator<Item = &'static str> {
 /// Đoán từ người dùng định gõ từ các phím Telex của một từ sai chính tả.
 /// Chỉ đoán khi phím cho thấy rõ là đang gõ tiếng Việt (có phím dấu thanh, `w`, `aa`/`ee`/`oo`, `dd`):
 /// "nhacjccc" → "nhạc", "biern" → "biển", "thuongf" → "thường", "duocj" → "được".
+#[cfg(test)]
 pub(crate) fn correct(keys: &str) -> Option<&'static str> {
+    correct_all(keys).into_iter().next()
+}
+
+/// Mọi từ thông dụng khớp các phím của một từ sai chính tả (thông dụng trước), xem `correct`.
+pub(crate) fn correct_all(keys: &str) -> Vec<&'static str> {
+    correct_inner(keys).unwrap_or_default()
+}
+
+fn correct_inner(keys: &str) -> Option<Vec<&'static str>> {
     if keys.is_empty() || !keys.chars().all(|c| c.is_ascii_alphabetic()) {
         return None;
     }
@@ -277,10 +292,10 @@ pub(crate) fn correct(keys: &str) -> Option<&'static str> {
         return None;
     }
     let lx = lexicon();
-    lx.by_fold.get(&skel)?.iter().filter(|&&i| i < lx.common).map(|&i| &lx.entries[i]).find(|e| {
+    lx.by_fold.get(&skel)?.iter().filter(|&&i| i < lx.common).map(|&i| &lx.entries[i]).filter(|e| {
         let has = |m: u8| e.letters.iter().any(|&(_, x)| x == m);
         e.tone == tone && (!hat || has(HAT)) && (!horn || has(HORN) || has(BREVE)) && (!stroke || has(STROKE))
-    }).map(|e| e.text.as_str())
+    }).map(|e| e.text.as_str()).collect::<Vec<_>>().into()
 }
 
 /// Thói quen gõ: đếm từ và cặp từ người dùng hay gõ, để xếp gợi ý cho hợp.
