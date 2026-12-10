@@ -307,8 +307,17 @@ pub struct Habits {
     en: HashMap<usize, u32>,
     /// Cặp từ tiếng Anh hay gõ liền nhau.
     en_pairs: HashMap<(usize, usize), u32>,
+    /// Từ (phím gõ, chữ thường) không muốn bị tự sửa: điểm cộng dồn mỗi lần bỏ tự sửa / gõ nguyên từ đó.
+    keep: HashMap<String, u32>,
     dirty: bool,
 }
+
+/// Điểm để một từ không bao giờ bị tự sửa nữa: bỏ tự sửa 2 lần, hay gõ nguyên từ lạ đó 3 lần.
+const KEEP: u32 = 6;
+/// Điểm cộng khi xoá ngay sau khi tự sửa (lấy lại chữ gốc).
+pub const KEEP_UNDO: u32 = 3;
+/// Điểm cộng khi gõ xong một từ lạ (không phải tiếng Việt, không có trong danh sách) mà để nguyên.
+pub const KEEP_TYPED: u32 = 2;
 
 impl Habits {
     /// Ghi nhận vừa gõ xong `word` (sau `prev`). Từ ngoài từ điển bị bỏ qua.
@@ -334,6 +343,22 @@ impl Habits {
             *c = c.saturating_add(1);
         }
         self.dirty = true;
+    }
+
+    /// Ghi nhận người dùng muốn giữ nguyên từ `keys` (phím gõ).
+    pub fn learn_keep(&mut self, keys: &str, points: u32) {
+        let k = keys.to_ascii_lowercase();
+        if k.len() < 2 || !k.bytes().all(|c| c.is_ascii_lowercase()) {
+            return;
+        }
+        let c = self.keep.entry(k).or_default();
+        *c = c.saturating_add(points);
+        self.dirty = true;
+    }
+
+    /// Từ `keys` đã được giữ nguyên đủ nhiều lần: không tự sửa nữa.
+    pub fn kept(&self, keys: &str) -> bool {
+        self.keep.get(&keys.to_ascii_lowercase()).is_some_and(|&c| c >= KEEP)
     }
 
     /// Số lần đã gõ cặp từ tiếng Anh (p, i).
@@ -449,6 +474,9 @@ impl Habits {
         for (&(a, b), &c) in &self.en_pairs {
             s.push_str(&format!("f {} {} {c}\n", en.words[a], en.words[b]));
         }
+        for (w, &c) in &self.keep {
+            s.push_str(&format!("k {w} {c}\n"));
+        }
         s
     }
 
@@ -471,6 +499,11 @@ impl Habits {
                 ["e", w, c] => {
                     if let (Some(i), Ok(c)) = (crate::en::find(w), c.parse()) {
                         h.en.insert(i, c);
+                    }
+                }
+                ["k", w, c] => {
+                    if let Ok(c) = c.parse() {
+                        h.learn_keep(w, c);
                     }
                 }
                 ["f", a, b, c] => {

@@ -259,6 +259,10 @@ impl Engine {
         if en::find(&keys).is_some() {
             return None;
         }
+        // Từ bạn đã nhiều lần giữ nguyên (bỏ tự sửa, hay hay gõ nguyên như vậy).
+        if self.habits.kept(&keys) {
+            return None;
+        }
         // Từ đứng trước là tiếng Anh: đang gõ câu tiếng Anh, không đoán thành tiếng Việt.
         if self.prev_en.is_some() {
             return None;
@@ -313,6 +317,7 @@ impl Engine {
             && !typo::is_slang(&k)
             && !self.config.keep_words.contains(&k)
             && en::find(&k).is_none()
+            && !self.habits.kept(&k)
             && !doubled_consonant_inside(&k)
     }
 
@@ -423,6 +428,15 @@ impl Engine {
             (prefix.chars().count() == len).then(|| typo::classify(&b, &prefix)).flatten()
         });
         self.learn_typo(edit);
+    }
+
+    /// Gõ xong một từ lạ (không phải tiếng Việt, không có trong danh sách tiếng Anh) và để nguyên:
+    /// gõ như vậy đủ nhiều lần thì không bao giờ tự sửa từ đó. Từ đã sửa giữa chừng (xoá lùi) thì không tính.
+    fn learn_kept_word(&mut self, edited: bool) {
+        let keys = self.uk.current_keys();
+        if self.config.learn_typos && !edited && en::find(&keys).is_none() {
+            self.habits.learn_keep(&keys, dict::KEEP_TYPED);
+        }
     }
 
     /// Gợi ý: các từ hợp với phần đang gõ, hoặc (chưa gõ gì) các từ hay theo sau từ vừa gõ.
@@ -574,6 +588,9 @@ impl Engine {
     pub fn on_backspace(&mut self) -> Action {
         // Ngay sau khi tự sửa: trả lại chữ gốc, các chữ gõ tiếp của từ này giữ nguyên.
         if let Some((backspaces, original, _)) = self.undo.take() {
+            if self.config.learn_typos {
+                self.habits.learn_keep(&original, dict::KEEP_UNDO);
+            }
             self.reset();
             self.skip_word = true;
             self.raw = original.is_ascii().then(|| original.clone());
@@ -717,6 +734,8 @@ impl Engine {
         let valid = !self.uk.word_invalid();
         if valid {
             self.learn_retype(before_fix, &shown);
+        } else {
+            self.learn_kept_word(before_fix.is_some());
         }
         let english = self.english_word(valid, &shown);
         let action = to_action(self.uk.process(c), Some(c));
@@ -759,6 +778,8 @@ impl Engine {
         let valid = !self.uk.word_invalid();
         if valid {
             self.learn_retype(before_fix, &shown);
+        } else {
+            self.learn_kept_word(before_fix.is_some());
         }
         let english = if shown.is_empty() { None } else { self.english_word(valid, &shown) };
         self.commit((valid && !shown.is_empty()).then_some(shown), c, english.as_deref());
@@ -1297,6 +1318,38 @@ mod tests {
         // Backspace ngay sau khi sửa: trả lại chữ đã gõ.
         let mut e = Engine::new(Config::default());
         assert_eq!(type_keys(&mut e, "buooir<<oi <"), "buoi");
+    }
+
+    /// Bỏ tự sửa 2 lần (Backspace ngay sau khi sửa), hay gõ nguyên một từ lạ 3 lần: không sửa từ đó nữa.
+    #[test]
+    fn remembers_words_you_keep() {
+        let mut e = Engine::new(Config::default());
+        assert_eq!(type_keys(&mut e, "sunh <"), "sunh");
+        e.reset();
+        assert_eq!(type_keys(&mut e, "sunh <"), "sunh");
+        e.reset();
+        assert_eq!(type_keys(&mut e, "sunh "), "sunh ");
+        // Lưu rồi đọc lại vẫn nhớ.
+        let h = Habits::from_text(&e.habits.to_text());
+        assert!(h.kept("sunh") && !h.kept("tronh"));
+        // Một lần chưa đủ.
+        let mut e = Engine::new(Config::default());
+        type_keys(&mut e, "sunh <");
+        e.reset();
+        assert_eq!(type_keys(&mut e, "sunh "), "sinh ");
+        // Gõ nguyên từ lạ 3 lần.
+        let mut e = Engine::new(Config::default());
+        type_keys(&mut e, "pubg pubg ");
+        assert!(!e.habits.kept("pubg"));
+        type_keys(&mut e, "pubg ");
+        assert!(e.habits.kept("pubg"));
+        // Tắt học (hay đang ở ô mật khẩu): không ghi gì.
+        let mut e = Engine::new(Config { learn_typos: false, ..Config::default() });
+        type_keys(&mut e, "sunh <");
+        e.reset();
+        type_keys(&mut e, "sunh <");
+        e.reset();
+        assert_eq!(type_keys(&mut e, "sunh "), "sinh ");
     }
 
     /// Tự sửa chỉ sửa chính tả tiếng Việt: từ có dáng tiếng Anh (dù không có trong danh sách) giữ nguyên.
