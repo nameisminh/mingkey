@@ -101,6 +101,25 @@ impl Typos {
         v
     }
 
+    /// Số lỗi của từng phím (nhiều trước), để vẽ bản đồ lỗi phím.
+    /// Gõ nhầm và thiếu tính cho phím định gõ, thừa tính cho phím bị gõ thừa, đảo tính cho cả hai.
+    pub fn by_key(&self) -> Vec<(char, u32)> {
+        let mut keys: HashMap<char, u32> = HashMap::new();
+        for (&e, &n) in &self.counts {
+            let hit = match e {
+                Edit::Sub(_, b) | Edit::Missing(b) => [Some(b), None],
+                Edit::Extra(a) => [Some(a), None],
+                Edit::Swap(a, b) => [Some(a), Some(b)],
+            };
+            for k in hit.into_iter().flatten().filter(char::is_ascii_lowercase) {
+                *keys.entry(k).or_default() += n;
+            }
+        }
+        let mut v: Vec<(char, u32)> = keys.into_iter().collect();
+        v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        v
+    }
+
     pub fn take_dirty(&mut self) -> bool {
         std::mem::take(&mut self.dirty)
     }
@@ -252,6 +271,16 @@ pub(crate) fn is_slang(keys: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn errors_by_key() {
+        let mut t = Typos::default();
+        t.learn(Edit::Sub('o', 'i'));
+        t.learn(Edit::Sub('o', 'i'));
+        t.learn(Edit::Missing('h'));
+        t.learn(Edit::Swap('h', 'n'));
+        assert_eq!(t.by_key(), vec![('h', 2), ('i', 2), ('n', 1)]);
+    }
 
     #[test]
     fn keyboard_neighbors() {

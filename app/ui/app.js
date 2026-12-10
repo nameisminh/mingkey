@@ -39,6 +39,7 @@ function mockBackend() {
     clear_app_modes: () => null,
     clear_habits: () => null,
     typo_profile: () => [["n → m", 5], ["thiếu h", 3], ["hn → nh", 2]],
+    typo_keys: () => [["i", 12], ["l", 7], ["p", 6], ["o", 4], ["h", 3], ["n", 3], ["g", 2]],
     open_config_folder: () => null,
     config_path: () => "%APPDATA%\\mingkey\\config.toml",
     app_version: () => "0.1.0",
@@ -430,12 +431,38 @@ $("#clearModes").addEventListener("click", async () => {
   await api.invoke("clear_app_modes");
   toast("Đã quên chế độ của mọi ứng dụng");
 });
+// Bản đồ lỗi phím: tô màu theo số lỗi đã học (nhiều nhất = đỏ đậm).
+async function renderKeymap() {
+  const counts = Object.fromEntries(await api.invoke("typo_keys"));
+  const max = Math.max(0, ...Object.values(counts));
+  const box = $("#keymap");
+  box.replaceChildren();
+  ["qwertyuiop", "asdfghjkl", "zxcvbnm"].forEach((row, r) => {
+    const line = document.createElement("div");
+    line.style.paddingLeft = `${r * 17}px`;
+    for (const k of row) {
+      const key = document.createElement("span");
+      const n = counts[k] || 0;
+      key.textContent = k;
+      key.title = n ? `${k}: sai ${n} lần` : `${k}: chưa sai lần nào`;
+      if (n) {
+        // Ít lỗi: cam nhạt; nhiều nhất: đỏ.
+        const t = n / max;
+        key.classList.add("hot");
+        key.style.background = `hsl(${Math.round(35 - 30 * t)} 90% ${Math.round(62 - 14 * t)}%)`;
+      }
+      line.append(key);
+    }
+    box.append(line);
+  });
+}
 // Lỗi gõ đã học: "n → m ×5 · thiếu h ×3".
 async function renderTypos() {
   const list = await api.invoke("typo_profile");
   $("#typoList").textContent = list.length
     ? list.map(([e, n]) => `${e} ×${n}`).join(" · ")
     : "Chưa có. MingKey học khi bạn xoá rồi gõ lại cho đúng";
+  renderKeymap();
 }
 $("#typoRefresh").addEventListener("click", renderTypos);
 $("#clearHabits").addEventListener("click", async () => {

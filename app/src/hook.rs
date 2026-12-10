@@ -983,3 +983,8 @@ fn send_noop() {
 pub fn typo_profile() -> Vec<(String, u32)> {
     lock().as_ref().map(|st| st.engine.typos.top(8).into_iter().map(|(e, n)| (e.describe(), n)).collect()).unwrap_or_default()
 }
+
+/// Số lỗi gõ đã học theo từng phím, để vẽ bản đồ lỗi phím.
+pub fn typo_keys() -> Vec<(char, u32)> {
+    lock().as_ref().map(|st| st.engine.typos.by_key()).unwrap_or_default()
+}

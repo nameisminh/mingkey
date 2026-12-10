@@ -146,3 +146,9 @@ pub fn clear_habits() {
 pub fn typo_profile() -> Vec<(String, u32)> {
     hook::typo_profile()
 }
+
+/// Số lỗi gõ đã học theo từng phím (bản đồ lỗi phím).
+#[tauri::command]
+pub fn typo_keys() -> Vec<(char, u32)> {
+    hook::typo_keys()
+}

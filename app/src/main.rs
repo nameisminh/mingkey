@@ -88,6 +88,7 @@ fn main() {
             commands::clear_app_modes,
             commands::clear_habits,
             commands::typo_profile,
+            commands::typo_keys,
             commands::open_config_folder,
             commands::config_path,
             commands::app_version,
