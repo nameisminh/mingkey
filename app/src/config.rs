@@ -355,6 +355,15 @@ pub const BUILTIN_GAMES: &[&str] = &[
     "genshinimpact.exe",
     "starrail.exe",
     "zenlesszonezero.exe",
+    // Path of Exile 1 và 2 (bản thường, Steam, Epic, Kakao)
+    "pathofexile.exe",
+    "pathofexile_x64.exe",
+    "pathofexilesteam.exe",
+    "pathofexile_x64steam.exe",
+    "pathofexileegs.exe",
+    "pathofexile_x64egs.exe",
+    "pathofexile_kg.exe",
+    "pathofexile_x64_kg.exe",
 ];
 
 #[cfg(test)]
@@ -364,7 +373,7 @@ mod tests {
     #[test]
     fn detects_games() {
         let cfg = AppConfig::default();
-        for exe in ["VALORANT-Win64-Shipping.exe", "League of Legends.exe", "cs2.exe", "FortniteClient-Win64-Shipping.exe", "javaw.exe"] {
+        for exe in ["VALORANT-Win64-Shipping.exe", "League of Legends.exe", "cs2.exe", "FortniteClient-Win64-Shipping.exe", "javaw.exe", "PathOfExile.exe", "PathOfExileSteam.exe", "PathOfExile_x64.exe"] {
             assert!(cfg.is_game(exe), "{exe}");
         }
         for exe in ["LeagueClientUx.exe", "RiotClientServices.exe", "chrome.exe", "Code.exe"] {

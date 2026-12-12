@@ -160,7 +160,7 @@ pub fn game_window(hwnd: HWND) -> bool {
 pub fn game_class(class: &str) -> bool {
     matches!(
         class,
-        "UnityWndClass" | "UnrealWindow" | "Valve001" | "SDL_app" | "GLFW30" | "LWJGL" | "CryENGINE" | "LaunchUnrealUWindowsClient"
+        "UnityWndClass" | "UnrealWindow" | "Valve001" | "SDL_app" | "GLFW30" | "LWJGL" | "CryENGINE" | "LaunchUnrealUWindowsClient" | "POEWindowClass"
     )
 }
 
@@ -212,7 +212,7 @@ mod tests {
 
     #[test]
     fn engine_windows_are_games() {
-        for class in ["UnityWndClass", "UnrealWindow", "Valve001", "SDL_app", "GLFW30", "LWJGL", "CryENGINE"] {
+        for class in ["UnityWndClass", "UnrealWindow", "Valve001", "SDL_app", "GLFW30", "LWJGL", "CryENGINE", "POEWindowClass"] {
             assert!(game_class(class), "{class}");
         }
     }

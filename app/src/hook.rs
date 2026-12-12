@@ -754,6 +754,8 @@ impl State {
 
     /// Chọn gợi ý: Tab lấy từ đầu, phím số 1–5 lấy theo số (chỉ khi đang gõ dở một từ).
     /// Trong bảng tính Tab là sang ô bên cạnh, trong game là phím chơi: không lấy gợi ý.
+    /// Tab chỉ lấy gợi ý khi cửa sổ có con trỏ soạn thảo, để game chưa có trong danh sách
+    /// (tự vẽ chữ, không có ô nhập của Windows) không bị sửa chữ khi bấm Tab.
     /// `Some(chặn phím)` nếu đã chọn một gợi ý.
     fn try_pick(&mut self, vk: u32, mods: Mods) -> Option<bool> {
         let i = match vk {
@@ -762,7 +764,8 @@ impl State {
                 && !mods.shift
                 && !self.shown.words.is_empty()
                 && !self.in_game()
-                && !self.in_spreadsheet() =>
+                && !self.in_spreadsheet()
+                && popup::has_caret() =>
             {
                 0
             }

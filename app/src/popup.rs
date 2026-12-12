@@ -6,7 +6,7 @@
 
 use std::cell::RefCell;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -36,10 +36,14 @@ pub struct Content {
 
 static CONTENT: Mutex<Option<Content>> = Mutex::new(None);
 static HWND_POPUP: AtomicIsize = AtomicIsize::new(0);
+/// Lần hiện gợi ý gần nhất tìm được con trỏ soạn thảo (do luồng popup ghi).
+static CARET: AtomicBool = AtomicBool::new(false);
 const WM_UPDATE: u32 = WM_APP + 10;
 
 /// Hiện gợi ý (danh sách rỗng thì ẩn).
 pub fn show(content: Content) {
+    // Chưa biết con trỏ của nội dung mới: luồng popup sẽ hỏi rồi ghi lại.
+    CARET.store(false, Ordering::Relaxed);
     *CONTENT.lock().unwrap_or_else(|e| e.into_inner()) = (!content.words.is_empty()).then_some(content);
     notify();
 }
@@ -175,26 +179,44 @@ fn make_font(px: i32, weight: u32) -> HFONT {
     }
 }
 
-/// Vị trí con trỏ soạn thảo trên màn hình. Không biết thì lấy vị trí chuột.
-fn caret_rect() -> RECT {
+/// Gợi ý đang hiện nằm ở một ô nhập chữ thật (tìm được con trỏ soạn thảo). Game tự vẽ
+/// khung chat nên không có: ở đó Tab là phím chơi, không lấy gợi ý.
+/// Chỉ đọc kết quả luồng popup đã hỏi, nên gọi từ hook không tốn thời gian.
+pub fn has_caret() -> bool {
+    CARET.load(Ordering::Relaxed)
+}
+
+/// Vị trí con trỏ soạn thảo trên màn hình (caret của Windows, hoặc qua Accessibility).
+fn find_caret() -> Option<RECT> {
     unsafe {
         let fg = GetForegroundWindow();
         let tid = GetWindowThreadProcessId(fg, None);
         let mut info = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
-        if tid != 0 && GetGUIThreadInfo(tid, &mut info).is_ok() {
-            let r = info.rcCaret;
-            if !info.hwndCaret.0.is_null() && (r.bottom > r.top || r.right > r.left) {
-                let mut a = POINT { x: r.left, y: r.top };
-                let mut b = POINT { x: r.right, y: r.bottom };
-                let _ = ClientToScreen(info.hwndCaret, &mut a);
-                let _ = ClientToScreen(info.hwndCaret, &mut b);
-                return RECT { left: a.x, top: a.y, right: b.x, bottom: b.y };
-            }
-            let target = if info.hwndFocus.0.is_null() { fg } else { info.hwndFocus };
-            if let Some(r) = msaa_caret(target) {
-                return r;
-            }
+        if tid == 0 || GetGUIThreadInfo(tid, &mut info).is_err() {
+            return None;
         }
+        let r = info.rcCaret;
+        if !info.hwndCaret.0.is_null() && (r.bottom > r.top || r.right > r.left) {
+            let mut a = POINT { x: r.left, y: r.top };
+            let mut b = POINT { x: r.right, y: r.bottom };
+            let _ = ClientToScreen(info.hwndCaret, &mut a);
+            let _ = ClientToScreen(info.hwndCaret, &mut b);
+            return Some(RECT { left: a.x, top: a.y, right: b.x, bottom: b.y });
+        }
+        let target = if info.hwndFocus.0.is_null() { fg } else { info.hwndFocus };
+        msaa_caret(target)
+    }
+}
+
+/// Vị trí con trỏ soạn thảo trên màn hình, ghi lại có tìm được không.
+/// Không biết thì lấy vị trí chuột.
+fn caret_rect() -> RECT {
+    let found = find_caret();
+    CARET.store(found.is_some(), Ordering::Relaxed);
+    if let Some(r) = found {
+        return r;
+    }
+    unsafe {
         let mut p = POINT::default();
         let _ = GetCursorPos(&mut p);
         RECT { left: p.x, top: p.y - 4, right: p.x, bottom: p.y + 20 }
