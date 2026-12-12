@@ -16,7 +16,7 @@ Bộ gõ tiếng Việt viết bằng Rust cho Windows, **tự tắt khi chơi g
 - **Gõ tắt**: gõ khoá rồi nhấn Space (`vn` → `Việt Nam`), dùng được cả khi đang tắt tiếng Việt.
 
 **Gợi ý từ**
-- Hộp gợi ý phía trên chỗ đang gõ: hoàn thành từ (`tr` → trong, trên…) và đoán từ tiếp theo. Chọn bằng Tab hoặc phím 1–5.
+- Hộp gợi ý phía trên chỗ đang gõ: hoàn thành từ (`tr` → trong, trên…) và đoán từ tiếp theo. Chọn bằng phím 1–5 (bật "Chọn gợi ý bằng Tab" nếu muốn dùng Tab).
 - Gợi ý tiếng Anh, đoán cả từ gõ sai (`enviroment` → environment). Tự tắt trong game, trình soạn code, terminal.
 - Học từ hay gõ (chỉ lưu từ tiếng Việt có trong từ điển, trên máy này). Không gợi ý, không học ở ô mật khẩu.
 - Phím bật/tắt gợi ý, hoặc bấm "Gợi ý từ" trong menu khay.

@@ -761,6 +761,7 @@ impl State {
         let i = match vk {
             // Trong game Tab là bảng điểm / phím chơi: không bao giờ lấy gợi ý (không sửa chữ).
             v if v == VK_TAB.0 as u32
+                && self.cfg.suggest_tab
                 && !mods.shift
                 && !self.shown.words.is_empty()
                 && !self.in_game()

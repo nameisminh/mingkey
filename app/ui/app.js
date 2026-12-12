@@ -16,7 +16,7 @@ function mockBackend() {
     vietnamese: true, toggle_key: "Alt+Z", new_tone_style: true, w_standalone: true, spell_check: true, auto_restore: true, cap_sentence: true, cap_newline: true, fix_autocomplete: true, game_chat_enter: true, unhook_in_game: false,
     auto_off_fullscreen: true, pass_held_keys: true, close_to_tray: true, auto_update: true,
     remember_per_app: false, restore_key: "", off_non_us_layout: true, macro_when_off: false, sound: false, mode_hint: true, show_on_start: false, theme: "system",
-    auto_correct: true, suggest: true, suggest_digits: true, suggest_learn: true, suggest_key: "", suggest_en: true, keep_words: [],
+    auto_correct: true, suggest: true, suggest_tab: false, suggest_digits: true, suggest_learn: true, suggest_key: "", suggest_en: true, keep_words: [],
     games: ["valorant.exe", "cs2.exe", "minecraft.exe"], macros: { dc: "được", ko: "không", vn: "Việt Nam" },
   };
   const status = { vietnamese: true, active: true, reason: "", app: "chrome.exe", last_app: "chrome.exe", hotkey: "Alt+Z", suggest: true };

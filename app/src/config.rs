@@ -49,8 +49,10 @@ pub struct AppConfig {
     pub theme: String,
     /// Gõ xong một từ sai thì tự sửa thành từ đúng ("nhacjccc" → "nhạc", "biern" → "biển").
     pub auto_correct: bool,
-    /// Hiện hộp gợi ý từ phía trên chỗ đang gõ (Tab chọn từ đầu).
+    /// Hiện hộp gợi ý từ phía trên chỗ đang gõ.
     pub suggest: bool,
+    /// Tab chọn gợi ý đầu tiên. Tắt sẵn: "com" + Tab không bao giờ thành "cơm".
+    pub suggest_tab: bool,
     /// Chọn gợi ý bằng phím số 1–5 khi đang gõ dở một từ.
     pub suggest_digits: bool,
     /// Gợi ý từ tiếng Anh, cả từ gõ sai (enviroment → environment): khi gõ tiếng Anh,
@@ -100,6 +102,7 @@ impl Default for AppConfig {
             theme: "system".into(),
             auto_correct: true,
             suggest: true,
+            suggest_tab: false,
             suggest_digits: true,
             suggest_key: String::new(),
             suggest_en: true,
