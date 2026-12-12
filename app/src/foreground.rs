@@ -205,3 +205,22 @@ pub fn list_windows() -> Vec<AppWindow> {
     out.sort_by_key(|a| a.exe.to_ascii_lowercase());
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::game_class;
+
+    #[test]
+    fn engine_windows_are_games() {
+        for class in ["UnityWndClass", "UnrealWindow", "Valve001", "SDL_app", "GLFW30", "LWJGL", "CryENGINE"] {
+            assert!(game_class(class), "{class}");
+        }
+    }
+
+    #[test]
+    fn ordinary_windows_are_not_games() {
+        for class in ["Chrome_WidgetWin_1", "Notepad", "MozillaWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS", "XLMAIN", ""] {
+            assert!(!game_class(class), "{class}");
+        }
+    }
+}
