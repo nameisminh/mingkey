@@ -143,6 +143,27 @@ pub fn borderless_fullscreen(hwnd: HWND) -> bool {
     r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom
 }
 
+/// Cửa sổ do một engine game vẽ (Unity, Unreal, Source, CryEngine, SDL, GLFW, LWJGL),
+/// nhận ra qua tên lớp cửa sổ, kể cả khi game chạy cửa sổ hoặc không có trong danh sách game.
+/// Những cửa sổ này không có ô nhập chữ của Windows: Tab, chữ cái là phím chơi game.
+pub fn game_window(hwnd: HWND) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::GetClassNameW;
+    if hwnd.0.is_null() {
+        return false;
+    }
+    let mut buf = [0u16; 64];
+    let n = unsafe { GetClassNameW(hwnd, &mut buf) } as usize;
+    game_class(&String::from_utf16_lossy(&buf[..n]))
+}
+
+/// Tên lớp cửa sổ của các engine game phổ biến.
+pub fn game_class(class: &str) -> bool {
+    matches!(
+        class,
+        "UnityWndClass" | "UnrealWindow" | "Valve001" | "SDL_app" | "GLFW30" | "LWJGL" | "CryENGINE" | "LaunchUnrealUWindowsClient"
+    )
+}
+
 /// Một ứng dụng đang có cửa sổ hiện trên màn hình.
 #[derive(serde::Serialize, Clone, Debug)]
 pub struct AppWindow {

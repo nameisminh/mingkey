@@ -79,6 +79,8 @@ struct State {
     last_app: String,
     /// Kết quả kiểm tra toàn màn hình gần nhất (do luồng theo dõi cập nhật).
     fullscreen: bool,
+    /// Cửa sổ đang dùng là cửa sổ của engine game (Unity, Unreal, SDL...), kể cả game chạy cửa sổ.
+    game_window: bool,
     reason: &'static str,
     /// Trong game: đang mở khung chat, gõ tiếng Việt.
     game_chat: bool,
@@ -231,6 +233,7 @@ pub fn start(cfg: AppConfig, events: Sender<Status>) {
         app: String::new(),
         last_app: String::new(),
         fullscreen: false,
+        game_window: false,
         reason: "",
         game_chat: false,
         last_chat_key: Instant::now(),
@@ -431,6 +434,7 @@ impl State {
             self.vietnamese = vi;
             self.engine.reset();
         }
+        self.game_window = foreground::game_window(hwnd);
         self.app = exe;
         self.sync_english();
         self.update_reason();
@@ -439,7 +443,7 @@ impl State {
 
     fn update_reason(&mut self) {
         let is_self = SELF_EXE.get().is_some_and(|s| s.eq_ignore_ascii_case(&self.app));
-        let reason = if self.cfg.is_game(&self.app) {
+        let reason = if self.cfg.is_game(&self.app) || (self.game_window && !is_self) {
             "game"
         } else if self.cfg.auto_off_fullscreen && !is_self && self.fullscreen {
             "fullscreen"
@@ -452,6 +456,10 @@ impl State {
             self.reason = reason;
             self.game_chat = false;
             self.engine.reset();
+            if !self.shown.words.is_empty() {
+                self.shown = Suggestions::default();
+                popup::hide();
+            }
         }
         // Tuỳ chọn: trong game gỡ hook hẳn. Rời game: gắn lại, quên các phím đã giữ trước đó.
         if want_hook(!self.in_game() || !self.cfg.unhook_in_game) {
@@ -745,11 +753,19 @@ impl State {
     }
 
     /// Chọn gợi ý: Tab lấy từ đầu, phím số 1–5 lấy theo số (chỉ khi đang gõ dở một từ).
-    /// Trong bảng tính Tab là sang ô bên cạnh, không lấy gợi ý.
+    /// Trong bảng tính Tab là sang ô bên cạnh, trong game là phím chơi: không lấy gợi ý.
     /// `Some(chặn phím)` nếu đã chọn một gợi ý.
     fn try_pick(&mut self, vk: u32, mods: Mods) -> Option<bool> {
         let i = match vk {
-            v if v == VK_TAB.0 as u32 && !mods.shift && !self.shown.words.is_empty() && !self.in_spreadsheet() => 0,
+            // Trong game Tab là bảng điểm / phím chơi: không bao giờ lấy gợi ý (không sửa chữ).
+            v if v == VK_TAB.0 as u32
+                && !mods.shift
+                && !self.shown.words.is_empty()
+                && !self.in_game()
+                && !self.in_spreadsheet() =>
+            {
+                0
+            }
             0x31..=0x35 | 0x61..=0x65 if !mods.shift && self.cfg.suggest_digits && self.shown.completing => {
                 (vk as usize - 1) & 0xF
             }
