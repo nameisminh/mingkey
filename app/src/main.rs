@@ -42,8 +42,48 @@ fn already_running() -> bool {
     }
 }
 
+/// Số lần tự mở lại tối đa khi khởi động cùng Windows bị lỗi.
+const MAX_RETRY: u32 = 5;
+
+/// Ghi một dòng vào `%APPDATA%\mingkey\crash.log` (bản release không có console để xem lỗi).
+fn log_crash(text: &str) {
+    use std::io::Write;
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    let line = format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02} v{} {}\n",
+        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, env!("CARGO_PKG_VERSION"), text
+    );
+    let path = AppConfig::path().with_file_name("crash.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = f.write_all(line.as_bytes());
+    }
+}
+
+/// Lỗi làm MingKey dừng: ghi vào crash.log. Lúc vừa đăng nhập Windows chưa sẵn sàng hẳn
+/// (WebView2, thanh tác vụ...), nên khi đang tự khởi động (`--tray`) thì đợi vài giây rồi
+/// mở lại chính nó, tối đa `MAX_RETRY` lần, thay vì để người dùng không có bộ gõ.
+fn install_panic_hook(args: &[String]) {
+    let autostart = args.iter().any(|a| a == "--tray");
+    let retry: u32 = args.iter().find_map(|a| a.strip_prefix("--retry=")?.parse().ok()).unwrap_or(0);
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let main_thread = std::thread::current().name() == Some("main");
+        log_crash(&format!("lỗi{}: {info}", if retry > 0 { format!(" (lần mở lại {retry})") } else { String::new() }));
+        if autostart && main_thread && retry < MAX_RETRY {
+            std::thread::sleep(std::time::Duration::from_secs(3));
+            if let Ok(exe) = std::env::current_exe() {
+                let next = format!("--retry={}", retry + 1);
+                let spawned = std::process::Command::new(exe).args([elevate::RESTART_FLAG, "--tray", &next]).spawn();
+                log_crash(&format!("tự mở lại ({next}): {}", if spawned.is_ok() { "ok" } else { "không được" }));
+            }
+        }
+        default(info);
+    }));
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    install_panic_hook(&args);
     let start_in_tray = args.iter().any(|a| a == "--tray");
     // Vừa được chạy lại (vd. để lấy quyền admin): chờ bản cũ thoát hẳn.
     let restarted = args.iter().any(|a| a == elevate::RESTART_FLAG);
