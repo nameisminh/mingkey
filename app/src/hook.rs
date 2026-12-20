@@ -103,6 +103,8 @@ struct State {
     password: bool,
     /// Lần gõ phím gần nhất, để chỉ hỏi ô mật khẩu khi đang gõ.
     last_key: Instant,
+    /// Từ đang gõ bắt đầu ngay sau một chữ số (giờ, số đo: "1h30").
+    after_digit: bool,
 }
 
 /// Số gợi ý hiện cùng lúc.
@@ -244,6 +246,7 @@ pub fn start(cfg: AppConfig, events: Sender<Status>) {
         shown: Suggestions::default(),
         password: false,
         last_key: Instant::now(),
+        after_digit: false,
     });
     popup::start();
     std::thread::spawn(mingkey_engine::warm_up);
@@ -758,6 +761,14 @@ impl State {
     /// (tự vẽ chữ, không có ô nhập của Windows) không bị sửa chữ khi bấm Tab.
     /// `Some(chặn phím)` nếu đã chọn một gợi ý.
     fn try_pick(&mut self, vk: u32, mods: Mods) -> Option<bool> {
+        // Từ đang gõ nằm liền sau một chữ số ("1h30", "2k5"): phím số là gõ số, không chọn gợi ý.
+        let next = match vk {
+            0x30..=0x39 => !mods.shift,
+            0x60..=0x69 => true,
+            0x41..=0x5A => self.after_digit,
+            _ => false,
+        };
+        let after_digit = std::mem::replace(&mut self.after_digit, next);
         let i = match vk {
             // Trong game Tab là bảng điểm / phím chơi: không bao giờ lấy gợi ý (không sửa chữ).
             v if v == VK_TAB.0 as u32
@@ -770,12 +781,13 @@ impl State {
             {
                 0
             }
-            0x31..=0x35 | 0x61..=0x65 if !mods.shift && self.cfg.suggest_digits && self.shown.completing => {
+            0x31..=0x35 | 0x61..=0x65 if !mods.shift && !after_digit && self.cfg.suggest_digits && self.shown.completing => {
                 (vk as usize - 1) & 0xF
             }
             _ => return None,
         };
         let word = self.current_pick(i)?;
+        self.after_digit = false;
         let action = self.engine.accept(&word);
         Some(self.apply(action, None))
     }
