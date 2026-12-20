@@ -1,4 +1,4 @@
-﻿<#
+﻿﻿<#
 .SYNOPSIS
   Phát hành bản mới: đổi phiên bản, commit, gắn tag vX.Y.Z và đẩy lên GitHub.
 
