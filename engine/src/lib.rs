@@ -442,6 +442,10 @@ impl Engine {
     /// Gợi ý: các từ hợp với phần đang gõ, hoặc (chưa gõ gì) các từ hay theo sau từ vừa gõ.
     /// Vừa xoá bớt một từ rồi gõ lại thì từ đó đứng đầu ("buổi" ← ← "o" → buổi, ...).
     pub fn suggestions(&self, habits: &Habits, n: usize) -> Suggestions {
+        // Mới gõ một chữ ("t", "g"): chưa gợi ý, để "t1", "g2" gõ ra số chứ không chọn từ.
+        if self.plain.chars().count() == 1 || self.current().chars().count() == 1 {
+            return Suggestions::default();
+        }
         let mut s = self.base_suggestions(habits, n);
         if n > 0
             && !self.skip_word
@@ -1309,6 +1313,19 @@ mod tests {
         let mut e = Engine::new(Config { learn_typos: false, ..Config::default() });
         type_keys(&mut e, "tronh<g ");
         assert!(e.typos.top(5).is_empty());
+    }
+
+    #[test]
+    fn no_suggestions_after_one_letter() {
+        let h = Habits::default();
+        let mut e = Engine::new(Config::default());
+        type_keys(&mut e, "t");
+        assert_eq!(e.suggestions(&h, 5), Suggestions::default());
+        type_keys(&mut e, "h");
+        assert!(!e.suggestions(&h, 5).words.is_empty());
+        let mut e = Engine::new(Config::default());
+        e.on_plain_char('g');
+        assert_eq!(e.suggestions(&h, 5), Suggestions::default());
     }
 
     #[test]
