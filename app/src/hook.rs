@@ -841,6 +841,10 @@ impl State {
             }
             _ => return None,
         };
+        // Hộp gợi ý bị giấu (ô mật khẩu) thì phím đi thẳng, không chọn từ người dùng không thấy.
+        if !popup::visible() {
+            return None;
+        }
         let word = self.current_pick(i)?;
         self.after_digit = false;
         let action = self.engine.accept(&word);

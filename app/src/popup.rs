@@ -38,6 +38,25 @@ static CONTENT: Mutex<Option<Content>> = Mutex::new(None);
 static HWND_POPUP: AtomicIsize = AtomicIsize::new(0);
 /// Lần hiện gợi ý gần nhất tìm được con trỏ soạn thảo (do luồng popup ghi).
 static CARET: AtomicBool = AtomicBool::new(false);
+/// Hộp gợi ý đang thật sự hiện trên màn hình (do luồng popup ghi).
+static VISIBLE: AtomicBool = AtomicBool::new(false);
+
+/// Hộp gợi ý đang hiện. Chọn gợi ý (Tab, 1–5) chỉ khi người dùng thấy nó.
+pub fn visible() -> bool {
+    VISIBLE.load(Ordering::Relaxed)
+}
+
+thread_local! {
+    /// UI Automation của luồng popup, tạo một lần.
+    static UIA: Option<windows::Win32::UI::Accessibility::IUIAutomation> = crate::foreground::uia();
+}
+
+/// Ô đang gõ là ô mật khẩu: Win32 (ES_PASSWORD) hoặc UI Automation (trình duyệt, WPF...).
+/// Hỏi ngay trước khi hiện, không đợi luồng theo dõi, để không bao giờ hiện gợi ý ở đó.
+fn in_password() -> bool {
+    crate::foreground::focus_is_win32_password(unsafe { GetForegroundWindow() })
+        || UIA.with(|u| u.as_ref().is_some_and(crate::foreground::focus_is_password))
+}
 const WM_UPDATE: u32 = WM_APP + 10;
 
 /// Hiện gợi ý (danh sách rỗng thì ẩn).
@@ -149,8 +168,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_UPDATE => {
             let content = CONTENT.lock().unwrap_or_else(|e| e.into_inner()).clone();
             match content {
-                Some(c) => update(hwnd, &c),
-                None => unsafe {
+                Some(c) if !in_password() => {
+                    update(hwnd, &c);
+                    VISIBLE.store(true, Ordering::Relaxed);
+                }
+                _ => unsafe {
+                    VISIBLE.store(false, Ordering::Relaxed);
                     let _ = ShowWindow(hwnd, SW_HIDE);
                 },
             }
