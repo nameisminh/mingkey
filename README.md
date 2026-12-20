@@ -132,11 +132,12 @@ App đọc `latest.json` từ bản phát hành mới nhất trên GitHub (`rele
 **Phát hành bản mới:**
 
 ```powershell
-.\scripts\release.ps1 -Version 0.2.0 -Notes "Sửa lỗi gõ uw"            # chỉ build, xem trước
-.\scripts\release.ps1 -Version 0.2.0 -Notes "Sửa lỗi gõ uw" -Publish   # commit, tag, tạo GitHub Release
+.\scripts\release.ps1 -Version 0.3.0   # đổi phiên bản, commit, đẩy tag v0.3.0
 ```
 
-> **Khoá riêng** nằm ở `%USERPROFILE%\.tauri\mingkey.key`. Không commit, không chia sẻ file này, và nhớ sao lưu: mất khoá thì các bản đã cài không nhận được bản cập nhật mới nữa.
+Đẩy tag xong, GitHub Actions ([release.yml](.github/workflows/release.yml)) tự build bộ cài, ký và đăng GitHub Release kèm `latest.json`.
+
+> **Khoá riêng** nằm trong GitHub Secrets của repo (`TAURI_SIGNING_PRIVATE_KEY`, không mật khẩu), nên cài lại Windows không mất. Không commit khoá vào repo. Nên giữ thêm một bản sao (vd. trình quản lý mật khẩu): GitHub không cho đọc lại secret, mất cả hai thì các bản đã cài không nhận được bản cập nhật mới nữa.
 
 ## Luật gõ (Telex)
 

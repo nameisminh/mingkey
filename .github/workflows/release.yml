@@ -1,0 +1,32 @@
+# Đẩy tag vX.Y.Z lên GitHub → build bộ cài, ký bằng khoá trong GitHub Secrets,
+# đăng GitHub Release kèm latest.json (app đọc file này để tự cập nhật).
+# Khoá riêng chỉ nằm trong secret TAURI_SIGNING_PRIVATE_KEY, không cần trên máy ai cả.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+      - run: cargo test --workspace
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        with:
+          projectPath: app
+          tagName: ${{ github.ref_name }}
+          releaseName: MingKey __VERSION__
+          releaseBody: ${{ github.event.head_commit.message }}
+          releaseDraft: false
+          includeUpdaterJson: true
