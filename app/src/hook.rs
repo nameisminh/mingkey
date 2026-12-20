@@ -375,6 +375,39 @@ fn caps_lock_on() -> bool {
 }
 
 /// Windows (trạng thái bất đồng bộ) có đang coi phím này là đang nhấn không.
+/// Sau phím `vk`, từ đang gõ có nằm liền sau một chữ số không ("1h30": sau 1, h vẫn là sau số).
+fn after_digit_next(after_digit: bool, vk: u32, shift: bool) -> bool {
+    match vk {
+        0x30..=0x39 => !shift,
+        0x60..=0x69 => true,
+        0x41..=0x5A => after_digit,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::after_digit_next;
+
+    /// Gõ lần lượt các phím, trả về trạng thái "sau chữ số" ngay trước mỗi phím.
+    fn before_each(keys: &[u32]) -> Vec<bool> {
+        let mut s = false;
+        keys.iter().map(|&k| { let before = s; s = after_digit_next(s, k, false); before }).collect()
+    }
+
+    #[test]
+    fn digits_after_a_number_are_typed() {
+        // 1 h 3 0: phím 3 đến khi từ "h" nằm sau số 1 → không chọn gợi ý.
+        assert_eq!(before_each(&[0x31, 0x48, 0x33, 0x30]), [false, true, true, true]);
+        // t r 1: từ "tr" không sau số → phím 1 vẫn chọn gợi ý.
+        assert_eq!(before_each(&[0x54, 0x52, 0x31]), [false, false, false]);
+        // 1 h <cách> t r 2: dấu cách bắt đầu từ mới.
+        assert_eq!(before_each(&[0x31, 0x48, 0x20, 0x54, 0x52, 0x32]), [false, true, true, false, false, false]);
+        // Shift+1 là "!", không phải số.
+        assert!(!after_digit_next(false, 0x31, true));
+    }
+}
+
 fn async_down(vk: u32) -> bool {
     (unsafe { GetAsyncKeyState(vk as i32) }) < 0
 }
@@ -762,13 +795,8 @@ impl State {
     /// `Some(chặn phím)` nếu đã chọn một gợi ý.
     fn try_pick(&mut self, vk: u32, mods: Mods) -> Option<bool> {
         // Từ đang gõ nằm liền sau một chữ số ("1h30", "2k5"): phím số là gõ số, không chọn gợi ý.
-        let next = match vk {
-            0x30..=0x39 => !mods.shift,
-            0x60..=0x69 => true,
-            0x41..=0x5A => self.after_digit,
-            _ => false,
-        };
-        let after_digit = std::mem::replace(&mut self.after_digit, next);
+        let after_digit = self.after_digit;
+        self.after_digit = after_digit_next(after_digit, vk, mods.shift);
         let i = match vk {
             // Trong game Tab là bảng điểm / phím chơi: không bao giờ lấy gợi ý (không sửa chữ).
             v if v == VK_TAB.0 as u32
