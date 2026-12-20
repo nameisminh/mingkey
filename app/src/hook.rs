@@ -105,6 +105,8 @@ struct State {
     last_key: Instant,
     /// Từ đang gõ bắt đầu ngay sau một chữ số (giờ, số đo: "1h30").
     after_digit: bool,
+    /// Đang gõ địa chỉ có @ (email, tên người dùng): không gợi ý cho tới dấu cách.
+    in_email: bool,
 }
 
 /// Số gợi ý hiện cùng lúc.
@@ -247,6 +249,7 @@ pub fn start(cfg: AppConfig, events: Sender<Status>) {
         password: false,
         last_key: Instant::now(),
         after_digit: false,
+        in_email: false,
     });
     popup::start();
     std::thread::spawn(mingkey_engine::warm_up);
@@ -374,7 +377,6 @@ fn caps_lock_on() -> bool {
     (unsafe { GetKeyState(VK_CAPITAL.0 as i32) }) & 1 != 0
 }
 
-/// Windows (trạng thái bất đồng bộ) có đang coi phím này là đang nhấn không.
 /// Sau phím `vk`, từ đang gõ có nằm liền sau một chữ số không ("1h30": sau 1, h vẫn là sau số).
 fn after_digit_next(after_digit: bool, vk: u32, shift: bool) -> bool {
     match vk {
@@ -385,9 +387,32 @@ fn after_digit_next(after_digit: bool, vk: u32, shift: bool) -> bool {
     }
 }
 
+/// Sau phím `vk`, có đang gõ dở một địa chỉ có @ không ("ten@gmail.com", "@ming").
+/// @ bật; chữ, số, ".", "-", "_" và Backspace giữ nguyên; dấu cách, Enter, phím khác tắt.
+fn in_email_next(in_email: bool, vk: u32, shift: bool) -> bool {
+    match vk {
+        0x32 if shift => true,
+        0x08 | 0x41..=0x5A | 0x60..=0x69 | 0xBD | 0xBE => in_email,
+        0x30..=0x39 => in_email && !shift,
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::after_digit_next;
+    use super::{after_digit_next, in_email_next};
+
+    #[test]
+    fn no_suggestions_inside_an_email() {
+        // m i n h @ g m a i l . c o m <cách> t
+        let keys = [(0x4D, false), (0x49, false), (0x4E, false), (0x48, false), (0x32, true), (0x47, false), (0x4D, false),
+            (0x41, false), (0x49, false), (0x4C, false), (0xBE, false), (0x43, false), (0x4F, false), (0x4D, false), (0x20, false), (0x54, false)];
+        let mut s = false;
+        let after: Vec<bool> = keys.iter().map(|&(k, sh)| { s = in_email_next(s, k, sh); s }).collect();
+        assert_eq!(after, [false, false, false, false, true, true, true, true, true, true, true, true, true, true, false, false]);
+        // Chỉ số 2 (không Shift) không phải @.
+        assert!(!in_email_next(false, 0x32, false));
+    }
 
     /// Gõ lần lượt các phím, trả về trạng thái "sau chữ số" ngay trước mỗi phím.
     fn before_each(keys: &[u32]) -> Vec<bool> {
@@ -408,6 +433,7 @@ mod tests {
     }
 }
 
+/// Windows (trạng thái bất đồng bộ) có đang coi phím này là đang nhấn không.
 fn async_down(vk: u32) -> bool {
     (unsafe { GetAsyncKeyState(vk as i32) }) < 0
 }
@@ -797,6 +823,7 @@ impl State {
         // Từ đang gõ nằm liền sau một chữ số ("1h30", "2k5"): phím số là gõ số, không chọn gợi ý.
         let after_digit = self.after_digit;
         self.after_digit = after_digit_next(after_digit, vk, mods.shift);
+        self.in_email = in_email_next(self.in_email, vk, mods.shift);
         let i = match vk {
             // Trong game Tab là bảng điểm / phím chơi: không bao giờ lấy gợi ý (không sửa chữ).
             v if v == VK_TAB.0 as u32
@@ -835,6 +862,9 @@ impl State {
     }
 
     fn suggestions(&self) -> Suggestions {
+        if self.in_email {
+            return Suggestions::default();
+        }
         if self.english_suggest() && !self.in_password() {
             return self.engine.suggestions(&self.engine.habits, SUGGEST_COUNT);
         }
