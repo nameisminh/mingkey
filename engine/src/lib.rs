@@ -687,6 +687,19 @@ impl Engine {
                     r => to_action(r, Some(c)),
                 };
             }
+            // Trong "task bar", r là chữ cái. Để phím đi thẳng ngay khi gõ.
+            if c.eq_ignore_ascii_case(&'r')
+                && self.prev_en.as_deref() == Some("task")
+                && self.current().eq_ignore_ascii_case("ba")
+                && self.uk.current_keys().eq_ignore_ascii_case("ba")
+            {
+                let mut raw = self.current();
+                raw.push(c);
+                self.reset();
+                self.skip_word = true;
+                self.raw = Some(raw);
+                return Action::Pass;
+            }
             return to_action(self.uk.process(c), Some(c));
         }
         self.track_punct(Some(c));
@@ -720,6 +733,9 @@ impl Engine {
         if let Some(keys) = self.kept_word(&shown) {
             self.uk.reset();
             self.forget_prev();
+            if c == ' ' && keys.eq_ignore_ascii_case("task") {
+                self.prev_en = Some(keys.to_ascii_lowercase());
+            }
             return Action::Replace { backspaces: shown.chars().count(), text: format!("{keys}{c}") };
         }
         if let Some((fix, edit)) = self.correction(before_fix.as_deref()) {
@@ -1561,6 +1577,15 @@ mod tests {
             e.on_char(c);
         }
         assert!(e.suggestions(&h, 5).words.contains(&"nam".to_string()));
+    }
+
+    #[test]
+    fn task_bar_keeps_r() {
+        assert_eq!(t("task bar"), "task bar");
+        assert_eq!(t("Task Bar "), "Task Bar ");
+        assert_eq!(t("taskbar "), "taskbar ");
+        assert_eq!(t("bar"), "bả");
+        assert_eq!(t("task bar bar"), "task bar bả");
     }
 
     #[test]
