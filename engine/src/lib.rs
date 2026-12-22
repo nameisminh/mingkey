@@ -704,6 +704,16 @@ impl Engine {
                 self.raw = Some(raw);
                 return Action::Pass;
             }
+            // "test" hay gõ hơn "tét" nhiều: giữ nguyên ngay khi gõ xong. Muốn "tét" thì gõ "tets".
+            if c.eq_ignore_ascii_case(&'t') && self.uk.current_keys().eq_ignore_ascii_case("tes") {
+                let backspaces = self.current().chars().count();
+                let mut raw = self.uk.current_keys();
+                raw.push(c);
+                self.reset();
+                self.skip_word = true;
+                self.raw = Some(raw.clone());
+                return Action::Replace { backspaces, text: raw };
+            }
             return to_action(self.uk.process(c), Some(c));
         }
         self.track_punct(Some(c));
@@ -1594,6 +1604,18 @@ mod tests {
             e.on_char(c);
         }
         assert!(e.suggestions(&h, 5).words.contains(&"nam".to_string()));
+    }
+
+    #[test]
+    fn test_is_not_tet() {
+        assert_eq!(t("test"), "test");
+        assert_eq!(t("Test TEST tests testing "), "Test TEST tests testing ");
+        assert_eq!(t("tets bes tes"), "tét bé té");
+        assert_eq!(t("test vieetj"), "test việt");
+        let mut e = Engine::new(Config::default());
+        assert_eq!(type_keys(&mut e, "test<t "), "test ");
+        let mut e = Engine::new(Config { cap_sentence: true, ..Config::default() });
+        assert_eq!(type_keys(&mut e, "a. test"), "a. Test");
     }
 
     #[test]
