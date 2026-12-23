@@ -282,8 +282,8 @@ impl Engine {
             return Some((dict::match_case(&self.render(word), &keys), None));
         }
         let (word, edit) = self.keyboard_fix(&keys)?;
-        // Trông như tiếng Anh: chỉ sửa lỗi chính bạn hay mắc.
-        if english && self.typos.count(edit) == 0 {
+        // Trông như tiếng Anh: chỉ sửa lỗi chính bạn hay mắc, và không bao giờ sửa từ nhiều âm tiết.
+        if english && (many_syllables(&keys) || self.typos.count(edit) == 0) {
             return None;
         }
         Some((dict::match_case(&word, &keys), Some(edit)))
@@ -931,6 +931,11 @@ fn looks_english(keys: &str) -> bool {
     !ONSETS.contains(&&k[..start]) || tail.contains(vowel) || !FINALS.contains(&tail.as_str())
 }
 
+/// Có từ hai cụm nguyên âm cách nhau bởi phụ âm (atlas, cursor): nhiều âm tiết, không thể là một từ tiếng Việt.
+fn many_syllables(keys: &str) -> bool {
+    keys.to_ascii_lowercase().split(|c| !"aeiouy".contains(c)).filter(|s| !s.is_empty()).count() > 1
+}
+
 fn doubled_consonant_inside(keys: &str) -> bool {
     let k = keys.as_bytes();
     k.windows(2).enumerate().any(|(i, w)| w[0] == w[1] && !b"aeiouyd".contains(&w[0]) && i + 2 < k.len())
@@ -1467,6 +1472,20 @@ mod tests {
         e.typos.learn(Edit::Extra('q'));
         e.typos.learn(Edit::Extra('q'));
         assert_eq!(type_keys(&mut e, "tronqg "), "trong ");
+    }
+
+    /// Dù đã học nhiều lỗi "thừa phím", từ tiếng Anh nhiều âm tiết vẫn giữ nguyên ("atlas" không thành "ất").
+    #[test]
+    fn learned_typos_keep_english_words() {
+        for w in ["atlas", "Atlas", "cursor", "matrix", "tileset"] {
+            let mut e = Engine::new(Config::default());
+            for c in 'a'..='z' {
+                e.typos.learn(Edit::Extra(c));
+                e.typos.learn(Edit::Extra(c));
+            }
+            e.habits.learn(None, "ất");
+            assert_eq!(type_keys(&mut e, &format!("raats {w} ")), format!("rất {w} "));
+        }
     }
 
     #[test]
