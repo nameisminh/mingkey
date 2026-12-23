@@ -773,8 +773,8 @@ impl State {
             }
             // Xuống dòng: chữ đầu dòng có thể được viết hoa.
             v if v == VK_RETURN.0 as u32 => {
-                self.engine.on_newline();
-                return false;
+                let action = self.engine.on_newline();
+                return self.apply(action, Some(kb));
             }
             // Mũi tên, Tab... → bắt đầu từ mới.
             _ => {

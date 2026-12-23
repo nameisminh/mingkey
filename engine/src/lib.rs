@@ -228,7 +228,7 @@ impl Engine {
         // Từ tiếng Anh mà Telex làm hỏng thành chữ không phải tiếng Việt ("off" → "of" vì ff là bỏ dấu):
         // trả lại đúng phím đã gõ. Chữ tiếng Việt hợp lệ ("too" → "tô") thì giữ.
         let english = self.config.auto_restore && self.uk.word_invalid() && en::find(&lower).is_some();
-        (english || self.config.keep_words.contains(&lower)).then_some(keys)
+        (english || en::keep(&lower) || self.config.keep_words.contains(&lower)).then_some(keys)
     }
 
     /// Chữ sẽ hiện nếu không tự sửa (phím gốc nếu bật tự khôi phục).
@@ -583,9 +583,13 @@ impl Engine {
     }
 
     /// Xuống dòng (Enter): bắt đầu từ mới, chữ đầu dòng sẽ viết hoa nếu bật `cap_newline`.
-    pub fn on_newline(&mut self) {
+    /// Từ tiếng Anh cần giữ nguyên ("here") thì trả về lệnh khôi phục phím; ứng dụng gửi lại Enter sau đó.
+    pub fn on_newline(&mut self) -> Action {
+        let shown = self.current();
+        let kept = if self.skip_word { None } else { self.kept_word(&shown) };
         self.reset();
         self.pending_cap = self.config.cap_newline;
+        kept.map_or(Action::Pass, |text| Action::Replace { backspaces: shown.chars().count(), text })
     }
 
     /// Backspace: engine nhớ trạng thái nên xoá rồi gõ tiếp vẫn bỏ dấu đúng.
@@ -1635,6 +1639,27 @@ mod tests {
         assert_eq!(type_keys(&mut e, "test<t "), "test ");
         let mut e = Engine::new(Config { cap_sentence: true, ..Config::default() });
         assert_eq!(type_keys(&mut e, "a. test"), "a. Test");
+    }
+
+    /// Từ tiếng Anh trong `en_keep.txt` giữ nguyên, và không từ nào trùng cách gõ một từ tiếng Việt thông dụng.
+    #[test]
+    fn english_keep_list() {
+        for w in include_str!("en_keep.txt").split_whitespace() {
+            assert_eq!(t(&format!("{w} ")), format!("{w} "));
+        }
+        let clash: Vec<_> = dict::all_words()
+            .filter(|w| dict::common_rank(w).is_some())
+            .filter(|w| dict::to_telex(w).is_some_and(|k| en::keep(&k)))
+            .collect();
+        assert!(clash.is_empty(), "{clash:?}");
+        // Gõ tiếp thành từ tiếng Việt thì vẫn có dấu.
+        assert_eq!(t("nowi hown rowi duwowng "), "nơi hơn rơi dương ");
+        // Enter cũng trả lại phím gốc; từ tiếng Việt thì không đụng tới.
+        let mut e = Engine::new(Config::default());
+        type_keys(&mut e, "Here");
+        assert_eq!(e.on_newline(), Action::Replace { backspaces: 2, text: "Here".into() });
+        type_keys(&mut e, "vieetj");
+        assert_eq!(e.on_newline(), Action::Pass);
     }
 
     #[test]

@@ -6,7 +6,7 @@
 //! Những lỗi người Việt hay gặp được tính nhẹ hơn: thiếu / thừa chữ đôi (acomodate),
 //! nhầm nguyên âm (seperate), đảo hai chữ (recieve).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 const CHAT: &str = include_str!("en_chat.txt");
@@ -83,6 +83,13 @@ pub(crate) fn predict(
     }
     cands.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
     cands.into_iter().take(n).map(|(_, w)| lx.words[w]).collect()
+}
+
+/// Từ tiếng Anh mà Telex biến thành chữ có dấu gần như không ai dùng ("here" → "hể"): giữ nguyên phím.
+/// Không thêm từ trùng cách gõ một từ tiếng Việt hay dùng ("moon" = môn, "songs" = sóng).
+pub(crate) fn keep(word: &str) -> bool {
+    static KEEP: OnceLock<HashSet<&'static str>> = OnceLock::new();
+    KEEP.get_or_init(|| include_str!("en_keep.txt").split_whitespace().collect()).contains(word)
 }
 
 pub(crate) fn find(word: &str) -> Option<usize> {
