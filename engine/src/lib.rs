@@ -256,7 +256,7 @@ impl Engine {
         }
         let keys = self.uk.current_keys();
         // Từ tiếng Anh (yes, two, less...) không bao giờ bị sửa thành tiếng Việt.
-        if en::find(&keys).is_some() {
+        if en::find(&keys).is_some() || en::keep(&keys.to_ascii_lowercase()) {
             return None;
         }
         // Từ bạn đã nhiều lần giữ nguyên (bỏ tự sửa, hay hay gõ nguyên như vậy).
@@ -271,21 +271,20 @@ impl Engine {
     }
 
     /// Sửa một từ không phải tiếng Việt, không nằm trong danh sách tiếng Anh.
-    /// Phím trông như một từ tiếng Anh thì không tự sửa (chỉ gợi ý).
+    /// Phím trông như một từ tiếng Anh thì không tự sửa (chỉ gợi ý), kể cả khi khớp lỗi bạn hay mắc:
+    /// học đủ nhiều lỗi thì từ nào cũng khớp ("dont" → "dong", "atlas" → "ất").
     fn fix_invalid(&self, keys: &str) -> Option<(String, Option<Edit>)> {
-        let english = looks_english(keys);
+        if looks_english(keys) {
+            return None;
+        }
         let keys = keys.to_string();
         // Nhiều từ cùng khớp phím (tieeng + thanh...): chọn từ hợp với từ đứng trước.
-        let words = if english { Vec::new() } else { dict::correct_all(&keys) };
+        let words = dict::correct_all(&keys);
         let fit = self.prev.as_deref().and_then(|p| words.iter().find(|w| self.habits.fits(p, w)));
         if let Some(word) = fit.or(words.first()) {
             return Some((dict::match_case(&self.render(word), &keys), None));
         }
         let (word, edit) = self.keyboard_fix(&keys)?;
-        // Trông như tiếng Anh: chỉ sửa lỗi chính bạn hay mắc, và không bao giờ sửa từ nhiều âm tiết.
-        if english && (many_syllables(&keys) || self.typos.count(edit) == 0) {
-            return None;
-        }
         Some((dict::match_case(&word, &keys), Some(edit)))
     }
 
@@ -935,11 +934,6 @@ fn looks_english(keys: &str) -> bool {
     !ONSETS.contains(&&k[..start]) || tail.contains(vowel) || !FINALS.contains(&tail.as_str())
 }
 
-/// Có từ hai cụm nguyên âm cách nhau bởi phụ âm (atlas, cursor): nhiều âm tiết, không thể là một từ tiếng Việt.
-fn many_syllables(keys: &str) -> bool {
-    keys.to_ascii_lowercase().split(|c| !"aeiouy".contains(c)).filter(|s| !s.is_empty()).count() > 1
-}
-
 fn doubled_consonant_inside(keys: &str) -> bool {
     let k = keys.as_bytes();
     k.windows(2).enumerate().any(|(i, w)| w[0] == w[1] && !b"aeiouyd".contains(&w[0]) && i + 2 < k.len())
@@ -1470,23 +1464,25 @@ mod tests {
 
     #[test]
     fn learned_typos_fix_harder_words() {
-        // Lỗi lạ (thừa "q" không sát phím nào) chưa học thì không sửa; học rồi thì sửa.
-        assert_eq!(t("tronqg "), "tronqg ");
+        // Lỗi lạ (thừa "e" không sát phím nào) chưa học thì không sửa; học rồi thì sửa.
+        assert_eq!(t("noeis "), "noeis ");
         let mut e = Engine::new(Config::default());
-        e.typos.learn(Edit::Extra('q'));
-        e.typos.learn(Edit::Extra('q'));
-        assert_eq!(type_keys(&mut e, "tronqg "), "trong ");
+        e.typos.learn(Edit::Extra('e'));
+        e.typos.learn(Edit::Extra('e'));
+        assert_eq!(type_keys(&mut e, "noeis "), "nói ");
     }
 
-    /// Dù đã học nhiều lỗi "thừa phím", từ tiếng Anh nhiều âm tiết vẫn giữ nguyên ("atlas" không thành "ất").
+    /// Dù đã học nhiều lỗi gõ, từ tiếng Anh vẫn giữ nguyên ("atlas" không thành "ất", "dont" không thành "dong").
     #[test]
     fn learned_typos_keep_english_words() {
-        for w in ["atlas", "Atlas", "cursor", "matrix", "tileset"] {
+        for w in ["atlas", "Atlas", "cursor", "matrix", "tileset", "dont", "cant", "isnt", "strong", "dog", "words", "keys"] {
             let mut e = Engine::new(Config::default());
             for c in 'a'..='z' {
                 e.typos.learn(Edit::Extra(c));
                 e.typos.learn(Edit::Extra(c));
             }
+            e.typos.learn(Edit::Sub('t', 'g'));
+            e.typos.learn(Edit::Sub('t', 'g'));
             e.habits.learn(None, "ất");
             assert_eq!(type_keys(&mut e, &format!("raats {w} ")), format!("rất {w} "));
         }
