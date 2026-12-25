@@ -227,6 +227,12 @@ pub(crate) fn fold(word: &str) -> Option<String> {
     split(word).map(|(letters, _)| letters.iter().map(|&(b, _)| b as char).collect())
 }
 
+/// Bỏ hết dấu thì trùng một từ thông dụng ("dien" ~ điện, "truong" ~ trường): đủ chữ, chỉ thiếu dấu.
+pub(crate) fn only_lacks_marks(word: &str) -> bool {
+    let lx = lexicon();
+    fold(word).and_then(|f| lx.by_fold.get(&f)).is_some_and(|v| v.iter().any(|&i| i < lx.common))
+}
+
 /// Thứ hạng của từ thông dụng (nhỏ = hay dùng hơn); `None` nếu không phải từ thông dụng.
 pub(crate) fn common_rank(word: &str) -> Option<usize> {
     let lx = lexicon();

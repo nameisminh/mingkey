@@ -355,7 +355,8 @@ impl Engine {
     /// **và** có lý do: từ sửa hợp với từ đứng trước, hoặc là lỗi hiển nhiên (phím lặp, thiếu h)
     /// hay lỗi người dùng đã mắc nhiều lần. Không thì giữ nguyên chữ, chỉ hiện từ sửa trong hộp gợi ý để người dùng tự chọn.
     fn keyboard_fix(&self, keys: &str) -> Option<(String, Edit)> {
-        if !self.may_be_typo(keys) {
+        // Đủ chữ, chỉ chưa bỏ dấu ("dien", "truong"): không thêm bớt chữ thành từ khác ("den", "trong").
+        if !self.may_be_typo(keys) || dict::only_lacks_marks(&self.current()) {
             return None;
         }
         let c = self.typo_candidates(keys, typo::AUTO_COST);
@@ -1485,6 +1486,23 @@ mod tests {
             e.typos.learn(Edit::Sub('t', 'g'));
             e.habits.learn(None, "ất");
             assert_eq!(type_keys(&mut e, &format!("raats {w} ")), format!("rất {w} "));
+        }
+    }
+
+    /// Gõ tiếng Việt không dấu: dù đã học nhiều lỗi "thừa phím" vẫn giữ nguyên ("dien" không thành "den").
+    #[test]
+    fn learned_typos_keep_unmarked_words() {
+        for w in ["dien", "Dien", "ddien", "truong", "chuong", "quyen", "thuong", "nguon", "khien"] {
+            let mut e = Engine::new(Config::default());
+            for c in 'a'..='z' {
+                e.typos.learn(Edit::Extra(c));
+                e.typos.learn(Edit::Extra(c));
+            }
+            for h in ["den", "đen", "trong", "chung", "quen"] {
+                e.habits.learn(None, h);
+            }
+            let s = type_keys(&mut e, &format!("{w} "));
+            assert!(s == format!("{w} ") || s == "đien ", "{w}: {s}");
         }
     }
 
